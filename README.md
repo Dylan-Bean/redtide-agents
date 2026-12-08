@@ -1,180 +1,190 @@
 # Red Tide Multi-Agent Reasoning 🌊
 
-An end-to-end **multi-agent system demo** grounded in a real domain scenario — harmful algal bloom (red tide) mechanism reasoning:
+A complete, runnable multi-agent system for harmful-algal-bloom (red tide)
+mechanism reasoning. A supervisor routes work to four domain agents, evidence
+flows through **three channels** — a curated knowledge base, documented real
+events, and measured multimodal data (microscopy images + monitoring time
+series) — and every claim in the final report must carry a citation.
 
-**Hypothesis Generation → Evidence Retrieval (RAG) → Evidence Audit (with send-back) → Report Writing**
-
-Built with GLM API + LangGraph + FAISS + MCP + Streamlit, plus a full evaluation and failure-attribution loop.
-
-> 📦 The built-in knowledge base ships with 40 curated **Chinese** entries on red tide (compiled from public domain knowledge; the retrieval model is Chinese-optimized). Swap in your own corpus in any language — see [中文简介](#中文简介). Demo conclusions are illustrative, not scientific advice.
+**LangGraph · function calling · hybrid RAG · YOLO · real bulletins · evaluation & failure attribution**
 
 ## Architecture
 
-Two orchestration modes share the same knowledge base, tools and report format:
-
-**Multi-agent mode (default; Supervisor + four domain experts)**
-
 ```mermaid
-flowchart LR
-    Q[Question / image] --> H["Hypothesis Agent<br/>2-3 competing hypotheses"]
-    H --> S{{"Supervisor<br/>routes & re-plans"}}
-    S --> P["① Physical Dynamics Agent<br/>tide / current / front / retention"]
-    S --> E["② Ecological State Agent<br/>species / assembly / algal-bacteria<br/>+ image evidence"]
-    S --> C["③ Causal Reasoning Agent<br/>cause→effect edges / confounders"]
+flowchart TB
+    Q[Question + optional image / CSV] --> H[Hypothesis Agent<br/>2-3 competing hypotheses]
+    H --> S{{Supervisor<br/>deterministic, auditable routing}}
+    S -->|parallel fan-out| P[① Physical Dynamics Agent<br/>tide / front / mixing / retention]
+    S -->|parallel fan-out| E[② Ecological State Agent<br/>species / phase / image + series]
     P --> S
     E --> S
+    S --> C[③ Causal Reasoning Agent<br/>cause→effect edges / confounders]
     C --> S
-    S --> A["④ Evidence Audit Agent<br/>per-hypothesis verdicts<br/>cross-agent consistency"]
-    A -->|insufficient| S
-    A -->|ready| R["Report Writer<br/>[KB###] citations"]
-    K[(FAISS KB<br/>40 entries)] -.-> P & E & C
-    V[[YOLO / OpenCV<br/>visual evidence]] -.-> E
-    T[Trajectory JSONL] -.-> S & P & E & C & A & R
+    S --> A[④ Evidence Audit Agent<br/>per-hypothesis verdicts<br/>cross-agent consistency]
+    A -->|insufficient: send one expert back| S
+    A -->|ready| R[Report Writer<br/>KB / CASE / IMG / TS citations]
+    K[(Knowledge base<br/>40 mechanism entries)] -.-> P & E & C
+    X[(Real events<br/>31 bulletin records)] -.-> E & C
+    I[[YOLO / OpenCV<br/>image observation]] -.-> E
+    T[[Deterministic series tool<br/>peak / trend / changepoint]] -.-> E
+    J[Trajectory JSONL] -.-> S & P & E & C & A & R
 ```
 
-**Pipeline mode (legacy, kept for the A/B baseline)**: `hypothesize → retrieve → critique → report`, with the critic's send-back as a conditional edge. Toggle it in the Streamlit sidebar.
+Routing is a deterministic policy, so the same question produces the same
+topology and the trajectory can be audited. The first evidence round runs
+`physical` and `ecological` **concurrently** as separate LangGraph tasks
+(`Send` fan-out with state reducers); `causal` then synthesises both; `audit`
+may send one named expert back for a second round (max two), after which the
+graph re-audits and writes the report.
 
-The same knowledge-base tools are also exposed through an **MCP server** (`mcp/`), so Claude Code or any MCP client can call them — write the tools once, use them everywhere. To connect, merge the repo-root `.mcp.json` into your own project (Windows users: change `command` from `python` to `py`).
+### What each piece demonstrates
 
-The Streamlit UI also has a **"Generate report figure"** button: after a run, an LLM drafts an SVG diagram of the report, which is rendered only after passing a **tag/attribute allowlist sanitizer** (scripts, event handlers and external references are rejected) — model output never touches the page raw. Unit tests live in `tests/`.
+| Capability | Where it lives |
+|---|---|
+| LangGraph orchestration, parallel fan-out, conditional send-back | `redtide/multi_agent.py` |
+| Function calling (5 tools, per-role tool sets) | `redtide/tools.py`, `redtide/loop.py` |
+| Hybrid RAG (FAISS + BM25 + reciprocal-rank fusion) | `redtide/kb.py`, `redtide/retrieval.py` |
+| Multimodal evidence: image + numeric time series | `redtide/vision.py`, `redtide/series.py` |
+| Structured real-event retrieval | `redtide/cases.py`, `knowledge/cases.jsonl` |
+| Evaluation, failure attribution, retrieval metrics | `eval/` |
+| Streamlit UI with image / CSV upload | `app/streamlit_app.py` |
+| MCP server exposing the same tools | `mcp/redtide_mcp_server.py` |
 
-**Visual evidence (multimodal branch)**: upload a microscopy / remote-sensing image in the UI. `redtide/vision.py` runs a YOLO detector if `models/algae_yolo11n.pt` exists (a teaching detector trained on synthetic microscopy-like images by `scripts/06_train_algae_yolo.py`), otherwise falls back to OpenCV blob counting. The structured observation (count, density, coverage, quality, uncertainty) enters the shared state; the ecological agent must use it and the audit agent checks cross-modal consistency.
-
-## When to use this instead of ChatGPT or Claude Code
-
-General assistants answer from implicit memory: no sources, no audit, no
-stable process. This vertical-domain application adds four things they don't
-provide out of the box:
-
-1. **Auditable, swappable knowledge** — every claim must cite `[KB###]`
-   entries from a corpus you control (`knowledge/corpus.jsonl`); swap the file
-   and it answers from your domain instead.
-2. **Architecture-enforced reliability** — the audit agent sends insufficient
-   evidence back for another retrieval round; numeric checks go through a
-   deterministic tool, not model arithmetic.
-3. **A reproducible, evaluated pipeline** — same graph, same 30-task set, same
-   rules: anyone can reproduce the numbers below.
-4. **A UI for non-technical users** — type a question in a browser, get a
-   cited report.
-
-Boundary: for one-off general questions use a chat assistant; for coding, use
-a coding agent. Reach for a purpose-built agent like this when you need
-private knowledge, citable answers and a measurable pipeline together.
-
-## Quick Start
+## Quick start
 
 ```bash
-# 1. Dependencies (Python 3.10+, 3.12 recommended)
+# 1. Dependencies (Python 3.10+; 3.12 recommended)
 python -m pip install -r requirements.txt
 
-# 2. Configure: copy .env.example to .env and fill in a key
-#    ZHIPUAI_API_KEY=...        (Zhipu open platform)
-#    DEEPSEEK_API_KEY=...       (DeepSeek official API; OpenAI-compatible, tool calling)
-#    ANTHROPIC_AUTH_TOKEN=...   (any Anthropic-compatible gateway)
-#    No key? It still runs in offline mock mode (pipeline validation only)
+# 2. Configure: copy .env.example to .env and fill in one key
+#    DEEPSEEK_API_KEY=...        (OpenAI-compatible, function calling)
+#    ZHIPUAI_API_KEY=...
+#    ANTHROPIC_AUTH_TOKEN=...    (any Anthropic-compatible gateway)
+#    No key? Everything still runs in offline mock mode.
 cp .env.example .env
 
-# 3. Five teaching scripts (~10 min each, run in order) + unit tests
-python scripts/01_hello_glm.py      # raw LLM API call
-python scripts/02_agent_loop.py     # hand-written agent loop, no framework
-python scripts/03_build_kb.py       # build FAISS index + retrieval self-test
-python scripts/04_test_mcp.py       # speak MCP by hand: initialize → tools/list → tools/call
-python -m unittest discover tests -v   # SVG sanitizer unit tests
+# 3. Build the FAISS index from the corpus
+python scripts/03_build_kb.py
 
-# 4. One-shot reasoning (report + trajectory saved to disk)
-python scripts/05_run_once.py "Why do red tides often follow heavy rain?"
+# 4. Ask a question (report + trajectory land on disk)
 python scripts/07_multi_agent_demo.py "为什么暴雨后一周内容易发生赤潮？"
-python scripts/07_multi_agent_demo.py "这张显微图里藻细胞密度是否超阈？" --image path\to\image.jpg
+python scripts/07_multi_agent_demo.py "这张显微图里藻细胞密度如何？" --image assets/samples/val_000.jpg
+python scripts/07_multi_agent_demo.py "叶绿素峰值和趋势如何？" --series data/real/sccoos_scripps_2023_2024.csv --column Avg_Chloro
 
-# 5. (optional) train the teaching YOLO detector on synthetic images
-python scripts/06_train_algae_yolo.py      # writes models/algae_yolo11n.pt
+# 5. Full multimodal + real-case demo
+python scripts/08_real_demo.py
 
-# 6. Demo UI
+# 6. Browser UI
 streamlit run app/streamlit_app.py
 ```
 
-> Windows: if `python` is not on PATH, use the `py` launcher instead; use `copy` instead of `cp`.
+Windows: use `py -3.12` if `python` is not on PATH, and `copy` instead of `cp`.
 
-## Evaluation & Failure Attribution
+## Evidence channels
+
+1. **Knowledge base** (`knowledge/corpus.jsonl`, 40 Chinese mechanism entries).
+   Hybrid retrieval fuses dense BGE-zh embeddings with BM25 using Reciprocal
+   Rank Fusion; `RETRIEVAL_MODE=hybrid|vector|bm25` selects the mode.
+2. **Documented events** (`knowledge/cases.jsonl`, 31 records built from the
+   official *China Marine Disaster Bulletin* 2021–2023 by
+   `scripts/09_build_cases.py`). Each event keeps date, sea area, province,
+   species, area, loss and source. Reports cite them as `[CASE2023-01]`.
+3. **Measured multimodal data**:
+   - images: a YOLO11n detector (`models/algae_yolo11n.pt`) trained on synthetic
+     microscopy-like images, with an OpenCV blob-counting fallback; the
+     structured observation (count, density, coverage, quality, uncertainty)
+     enters the shared state and is cited as `[IMG1]`.
+   - time series: a deterministic analyser returns peak, trend (Kendall τ),
+     single changepoint, monthly means and threshold exceedance; cited as
+     `[TS1]`. A real weekly SCCOOS/CalHABMAP sample ships in `data/real/`.
+
+The report prompt requires the matching citation for every channel used, and
+the audit agent checks cross-agent and cross-modal consistency instead of
+letting a single agent's narrative stand.
+
+## Tools (function calling)
+
+| Tool | What it does |
+|---|---|
+| `kb_search` | hybrid knowledge-base search |
+| `kb_stats` | corpus size and category distribution |
+| `check_warning_threshold` | species threshold vs measured cells/L (deterministic) |
+| `analyze_timeseries` | peak / trend / changepoint / exceedance from a CSV |
+| `case_search` | real events by keyword, year, sea area or species |
+
+Tools never raise: errors are returned as JSON and fed back to the model, so an
+agent can retry or change strategy. Each expert gets only the tools relevant to
+its role.
+
+## Evaluation
+
+The benchmark has **90 tasks in six suites** plus a **90-query retrieval set**:
+
+| Suite | Tasks | Focus |
+|---|---|---|
+| `core` | 30 | mechanism, species, monitoring, treatment, early warning |
+| `threshold` | 10 | deterministic threshold tool and response level |
+| `multimodal` | 10 | image evidence + single-frame limitations |
+| `timeseries` | 10 | real SCCOOS data: peak, trend, changepoint, caveats |
+| `real_cases` | 20 | exact facts from the 2021–2023 bulletins |
+| `adversarial` | 10 | false premises, spatial mismatch, over-extrapolation, missing data |
 
 ```bash
-python eval/run_eval.py --config baseline     # 30 tasks, all optimizations off
-python eval/run_eval.py --config optimized    # query rewriting + top_k=5 + audit send-back
-python eval/report.py eval/output/baseline/results.jsonl eval/output/optimized/results.jsonl
+python eval/retrieval_eval.py                 # dense vs BM25 vs hybrid
+python eval/run_eval.py --suite all --workers 4
+python eval/run_eval.py --suite core --limit 3 --workers 2 --tag smoke
 ```
 
-Each task gets a score, a pass flag, a failure category and a trajectory file, plus `eval/output/report.md` and comparison charts. Failures are attributed to six buckets — `tool_error / tool_not_called / no_report / citation_missing / retrieval_miss / evidence_underused` — **attribute first, then optimize**, instead of blindly tweaking prompts.
-
-> In mock mode reports are templated, so pass rates are meaningless. Run both configs with a real GLM key to get your before/after numbers.
-
-## Results (first full run, GLM-5.3-Flash)
-
-> Scope note: these numbers were measured on the **legacy pipeline** (`graph.py`).
-> Multi-agent mode (`multi_agent.py`) uses the same KB, tools and report format;
-> a full 30-task evaluation of the multi-agent graph is future work. The
-> multi-agent path is covered by unit tests (all four experts run, audit
-> send-back fires) and by the Streamlit/CLI demos.
-
-| config | pass | rate | notes |
-|---|---|---|---|
-| baseline | 28/30 | 93% | optimizations off |
-| optimized | 28/30 | 93% | query rewriting + top_k=5 + audit send-back |
-
-Failure attribution is where this gets interesting: the harness located **two
-runtime crashes** (`no_report` — the model occasionally returned unexpectedly
-nested JSON and two agent nodes lacked structure tolerance; fixed in commits
-`934384e` and `e80b4a4`, and the affected tasks then pass a live rerun) plus
-**one evidence-coverage miss** (a reasoning-synthesis gap, kept as an honest
-known limitation). Both numbers above are real first-pass runs — the harness
-did its job: attribute first, fix, then verify, instead of blind prompt tuning.
-Reproduce with the commands above (~1.5–2.5 h and ~65k–850k tokens per config
-on a real key).
-
-![evaluation comparison](assets/compare.png)
-
-Full per-task report: [assets/eval-report.md](assets/eval-report.md).
+Every task records score, pass flag, required-tool use, citations, rounds,
+tokens, latency and a full trajectory. Failures are attributed to
+`tool_error / tool_not_called / no_report / citation_missing / case_missing /
+modality_ignored / retrieval_miss / evidence_underused` — attribute first, then
+fix code or prompts. Results are written to `eval/output/` and are
+**deliberately git-ignored**: the harness is the deliverable, not a frozen
+number.
 
 ## Directory
 
 ```
-redtide/            core package: config / llm / embeddings / kb / tools / agents / graph /
-                    multi_agent / vision / trace / svg_art
-scripts/            teaching scripts (API → agent loop → RAG → MCP → one-shot → YOLO → multi-agent)
-mcp/                MCP server (stdio) exposing the same knowledge-base tools
-app/                Streamlit demo UI (multi-agent mode + image upload)
-eval/               task set (30) / judge / failure attribution / runner / report
-knowledge/          corpus.jsonl + auto-built FAISS index
-models/             algae_yolo11n.pt (teaching detector, built by script 06)
-data/               synthetic training images (generated, git-ignored)
-traces/             one JSONL trajectory per run
-LEARNING.md         a five-day path to understanding every line of this repo
-tests/              unit tests: SVG sanitizer / eval citations / multi-agent / vision
+redtide/            core package: config / llm / embeddings / kb / retrieval / tools /
+                    cases / series / vision / multi_agent / parsing / trace / svg_art
+scripts/            teaching + demo scripts (API → agent loop → RAG → MCP → YOLO → demo → cases)
+mcp/                MCP server (stdio) exposing the same tools
+app/                Streamlit UI (multi-agent, image upload, CSV upload)
+eval/               task suites / judge / attribution / retrieval metrics / runner
+knowledge/          corpus.jsonl + cases.jsonl + auto-built FAISS index
+models/             algae_yolo11n.pt (teaching detector; rebuild with script 06)
+assets/samples/     eight synthetic microscopy images used by the multimodal suite
+data/real/          public SCCOOS/CalHABMAP weekly sample series
+tests/              unit tests: graph routing / tools / retrieval / vision / SVG sanitizer
+LEARNING.md         a guided path through every module
 ```
 
-## Tech Highlights
+## Design notes
 
-| Feature | Implementation |
-|---|---|
-| Multi-agent orchestration (Supervisor + 4 experts + send-back) | LangGraph `StateGraph`, `multi_agent.py` |
-| Agent orchestration (legacy pipeline + send-back) | LangGraph conditional edges, `graph.py` |
-| Tool Use / MCP | autonomous function-calling loop + self-built MCP server |
-| Memory / RAG | FAISS vector retrieval + embedding cache |
-| Multimodal evidence | YOLO detector + OpenCV fallback → structured image observation |
-| Evaluation / trajectory analysis / failure attribution | eval/ loop + full trajectories in traces/ |
-| Reusable tool components | the three knowledge-base tools mount into any MCP client |
+- **Why a graph instead of one prompt**: each role has its own prompt, tools and
+  output schema; parallel fan-out cuts wall time; conditional edges make the
+  audit send-back explicit; shared state plus JSONL trajectories make failure
+  attribution possible.
+- **Why a deterministic supervisor**: routing is part of the experiment. A
+  rule-based policy is reproducible and auditable; the LLM's autonomy lives in
+  the expert and audit nodes, where it is actually needed.
+- **Why hybrid retrieval**: dense vectors handle paraphrase; BM25 keeps exact
+  species names and numeric standards; RRF needs no score calibration. The
+  retrieval eval reports hard-query Recall@1 and MRR separately.
+- **Why deterministic numeric tools**: the model should not do arithmetic.
+  Threshold checks and time-series statistics come from code, are cited, and
+  are scored exactly in evaluation.
+- **Multimodal honesty**: a single microscopy frame cannot separate in-situ
+  growth from physical accumulation, and a single station cannot establish
+  causation. The audit prompt and the report's data-gap section must say so.
 
-## Design Notes
+## Boundary
 
-- **Why a graph instead of one giant prompt**: single-role nodes keep prompts short, controllable and independently testable; conditional edges make the audit send-back a first-class citizen instead of hoping the model complies; explicit state between nodes makes trajectories and failure attribution natural.
-- **Tools never raise**: execution errors are fed back to the model as messages, so the agent can retry or change strategy — a crashing tool is the classic agent mistake.
-- **Thinking-budget pitfall**: GLM-5.x models reason by default and the reasoning consumes the completion budget (we watched 8,000 tokens of thinking produce zero tokens of answer). The zhipu backend therefore sends `thinking: {"type": "enabled", "effort": "low"}` by default (tune via `LLM_THINKING`), and the SVG figure uses a non-thinking lightweight model through a per-call `model` override.
-
-## Roadmap
-
-- [ ] Plug in a real literature corpus (replace `corpus.jsonl`; the index rebuilds automatically)
-- [ ] Persist run history and failure cases in SQLite
-- [ ] Sandboxed execution of retrieved analysis code (sub-agent + sandbox)
-- [ ] LLM-as-judge to re-check borderline rule-scored samples
+This is a research/teaching system. Domain conclusions are illustrative and do
+not replace monitoring, regulation or scientific advice. The built-in corpus
+and case records are public-domain teaching material; the sample time series is
+public SCCOOS/CalHABMAP data (see `data/real/README.md`).
 
 ## License
 
@@ -182,16 +192,17 @@ MIT — see [LICENSE](LICENSE).
 
 ## 中文简介
 
-以"赤潮机制推演"为场景的多智能体教学项目，四步流程：**假设生成 → 证据检索(RAG) → 审计批判(可打回) → 报告撰写**。
-
-三步跑起来：
+以"赤潮机制推演"为场景的完整多智能体系统：**主管调度 → 动力分析 ∥ 生态识别 →
+因果推理 → 证据审计（可打回）→ 报告**。每条结论必须带 `[KB###]` / `[CASE###]` /
+`[IMG1]` / `[TS1]` 引用；知识库、真实公报事件、图像与时序数据三条证据通道在
+共享状态中汇合。
 
 ```bash
-python -m pip install -r requirements.txt
-cp .env.example .env    # 填入 ZHIPUAI_API_KEY（不填也能用 mock 模式跑通全流程）
+python scripts/03_build_kb.py
+python scripts/08_real_demo.py
 streamlit run app/streamlit_app.py
 ```
 
-- 内置知识库为 40 条**中文**赤潮领域教学条目（检索模型 BGE-zh 为中文优化，故语料与角色提示词保持中文；替换 `knowledge/corpus.jsonl` 即可换成你自己的任意语言语料）。
-- `LEARNING.md` 是五天读懂全部代码的路线图；`eval/` 是 30 条任务的评测与失败归因闭环。
-- 什么场景该用它而不是直接问 ChatGPT？见上文 "When would you use this instead of ChatGPT or Claude Code?" 一节。
+内置 40 条中文机制语料、31 条 2021–2023 年《中国海洋灾害公报》真实事件、一份
+SCCOOS/CalHABMAP 公开周监测序列，以及 90 题评测 + 90 条检索查询的本地评测框架。
+评测输出写在 `eval/output/`，不入库。

@@ -1,17 +1,18 @@
-"""Failure attribution: sort every failed task into a concrete bucket —
-this is where the optimization loop starts.
+"""Failure attribution: map every failed task to the first concrete cause.
 
-Attribution rules (by priority):
-  tool_error        a tool execution raised an error
-  tool_not_called   the threshold tool should have been called but was not
-                    (prompt / tool description problem)
-  no_report         no report was produced (no convergence / crash)
-  citation_missing  citations absent or non-existent (output format problem)
-  retrieval_miss    no documents retrieved at all (retrieval quality problem)
-  evidence_underused documents retrieved but key points not covered
-                    (reasoning / synthesis problem)
+Buckets (checked in priority order):
+  tool_error        a tool execution returned an error
+  tool_not_called   a required tool was never called
+  no_report         no report was produced
+  citation_missing  citations absent or not in the corpus/case registry
+  case_missing      a real-event task produced no [CASE###] citation
+  modality_ignored  image/time-series evidence was supplied but not cited
+  retrieval_miss    no knowledge-base search result reached the agents
+  evidence_underused evidence was retrieved but key points were not covered
   pass              passed
 """
+from __future__ import annotations
+
 import json
 
 
@@ -20,17 +21,21 @@ def attribute_task(task: dict, judge_res: dict, trace=None) -> dict:
     if any("error" in json.dumps(e.get("result", "")).lower()
            for e in events if e.get("action") == "tool_result"):
         return {"category": "tool_error"}
-    if task.get("needs_threshold_tool") and not judge_res["tool_ok"]:
+    if not judge_res.get("tool_ok", True):
         return {"category": "tool_not_called"}
     report = judge_res.get("_report", "")
     if not report:
         return {"category": "no_report"}
-    if task.get("must_cite") and not judge_res["cite_ok"]:
+    if task.get("must_cite") and not judge_res.get("cite_ok", False):
         return {"category": "citation_missing"}
-    n_docs = sum(1 for e in events if e.get("action") == "tool_result"
-                 and e.get("tool") == "kb_search")
-    if n_docs == 0:
+    if task.get("needs_case") and not judge_res.get("case_ok", False):
+        return {"category": "case_missing"}
+    if not judge_res.get("modality_ok", True):
+        return {"category": "modality_ignored"}
+    kb_results = [e for e in events if e.get("action") == "tool_result"
+                  and e.get("tool") == "kb_search"]
+    if not kb_results and not task.get("needs_case"):
         return {"category": "retrieval_miss"}
-    if judge_res["hits"] == 0:
-        return {"category": "evidence_underused"}
+    if judge_res.get("passed"):
+        return {"category": "pass"}
     return {"category": "evidence_underused"}

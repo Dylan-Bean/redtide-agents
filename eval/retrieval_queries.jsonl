@@ -1,0 +1,90 @@
+{"id": "RQ01", "query": "富营养化是赤潮爆发的物质基础", "gold": ["KB001"], "group": "title"}
+{"id": "RQ02", "query": "氮磷比 N/P 如何影响甲藻与硅藻演替", "gold": ["KB002"], "group": "title"}
+{"id": "RQ03", "query": "水体分层与赤潮形成的关系", "gold": ["KB003"], "group": "title"}
+{"id": "RQ04", "query": "海温升高如何延长赤潮季节", "gold": ["KB004"], "group": "title"}
+{"id": "RQ05", "query": "上升流与锋面带来的营养盐补给", "gold": ["KB005"], "group": "title"}
+{"id": "RQ06", "query": "暴雨径流与营养盐脉冲输入", "gold": ["KB006"], "group": "title"}
+{"id": "RQ07", "query": "海水养殖区残饵粪便的自污染效应", "gold": ["KB007"], "group": "title"}
+{"id": "RQ08", "query": "沉积物内源释放 底泥营养库", "gold": ["KB008"], "group": "title"}
+{"id": "RQ09", "query": "微量元素铁与固氮蓝藻赤潮", "gold": ["KB009"], "group": "title"}
+{"id": "RQ10", "query": "甲藻的混合营养摄食能力", "gold": ["KB010"], "group": "title"}
+{"id": "RQ11", "query": "化感作用与种间竞争", "gold": ["KB011"], "group": "title"}
+{"id": "RQ12", "query": "浮游动物捕食控制的下行效应", "gold": ["KB012"], "group": "title"}
+{"id": "RQ13", "query": "休眠孢囊 赤潮种越冬策略", "gold": ["KB013"], "group": "title"}
+{"id": "RQ14", "query": "物理辐合与细胞聚集", "gold": ["KB014"], "group": "title"}
+{"id": "RQ15", "query": "微生物环与营养再生", "gold": ["KB015"], "group": "title"}
+{"id": "RQ16", "query": "夜光藻为什么是我国近海最常见赤潮藻", "gold": ["KB016"], "group": "title"}
+{"id": "RQ17", "query": "亚历山大藻与麻痹性贝毒", "gold": ["KB017"], "group": "title"}
+{"id": "RQ18", "query": "米氏凯伦藻 鱼害性赤潮", "gold": ["KB018"], "group": "title"}
+{"id": "RQ19", "query": "东海原甲藻与东海春季赤潮", "gold": ["KB019"], "group": "title"}
+{"id": "RQ20", "query": "中肋骨条藻 富营养化指示种", "gold": ["KB020"], "group": "title"}
+{"id": "RQ21", "query": "链状裸甲藻 全球性产毒赤潮种", "gold": ["KB021"], "group": "title"}
+{"id": "RQ22", "query": "卫星遥感叶绿素a监测赤潮", "gold": ["KB022"], "group": "title"}
+{"id": "RQ23", "query": "浮标荧光计原位在线监测", "gold": ["KB023"], "group": "title"}
+{"id": "RQ24", "query": "显微镜计数法定量细胞密度", "gold": ["KB024"], "group": "title"}
+{"id": "RQ25", "query": "eDNA 与 qPCR 分子监测赤潮藻", "gold": ["KB025"], "group": "title"}
+{"id": "RQ26", "query": "赤潮应急响应与预警分级", "gold": ["KB026"], "group": "title"}
+{"id": "RQ27", "query": "细胞密度预警阈值的应用", "gold": ["KB027"], "group": "title"}
+{"id": "RQ28", "query": "数值模型在赤潮预测中的应用", "gold": ["KB028"], "group": "title"}
+{"id": "RQ29", "query": "机器学习赤潮预测进展", "gold": ["KB029"], "group": "title"}
+{"id": "RQ30", "query": "贝类毒素监测与安全限量", "gold": ["KB030"], "group": "title"}
+{"id": "RQ31", "query": "改性粘土喷洒 赤潮应急处置", "gold": ["KB031"], "group": "title"}
+{"id": "RQ32", "query": "化学除藻剂的生态风险", "gold": ["KB032"], "group": "title"}
+{"id": "RQ33", "query": "陆源氮磷减排 赤潮根本治理", "gold": ["KB033"], "group": "title"}
+{"id": "RQ34", "query": "养殖布局优化与规避赤潮", "gold": ["KB034"], "group": "title"}
+{"id": "RQ35", "query": "压载水管理与赤潮藻跨海扩散", "gold": ["KB035"], "group": "title"}
+{"id": "RQ36", "query": "赤潮毒素的四大类与危害机制", "gold": ["KB036"], "group": "title"}
+{"id": "RQ37", "query": "贝类富集毒素的机理", "gold": ["KB037"], "group": "title"}
+{"id": "RQ38", "query": "赤潮对海水养殖的经济损失", "gold": ["KB038"], "group": "title"}
+{"id": "RQ39", "query": "赤潮与缺氧死区的连锁效应", "gold": ["KB039"], "group": "title"}
+{"id": "RQ40", "query": "公民感知与赤潮信息披露", "gold": ["KB040"], "group": "title"}
+{"id": "RQ41", "query": "海水里氮和磷太多为什么会让藻类爆发", "gold": ["KB001"], "group": "paraphrase"}
+{"id": "RQ42", "query": "Redfield 比值失衡时哪类藻占优势", "gold": ["KB002"], "group": "paraphrase"}
+{"id": "RQ43", "query": "温跃层把藻留在有光层", "gold": ["KB003"], "group": "paraphrase"}
+{"id": "RQ44", "query": "海水变暖为什么赤潮来得更早", "gold": ["KB004"], "group": "paraphrase"}
+{"id": "RQ45", "query": "深层水涌升带来营养", "gold": ["KB005"], "group": "paraphrase"}
+{"id": "RQ46", "query": "大雨过后为什么过几天才爆发赤潮", "gold": ["KB006"], "group": "paraphrase"}
+{"id": "RQ47", "query": "网箱养殖自身污染", "gold": ["KB007"], "group": "paraphrase"}
+{"id": "RQ48", "query": "底泥释放营养盐", "gold": ["KB008"], "group": "paraphrase"}
+{"id": "RQ49", "query": "铁限制与固氮蓝藻", "gold": ["KB009"], "group": "paraphrase"}
+{"id": "RQ50", "query": "甲藻也能摄食", "gold": ["KB010"], "group": "paraphrase"}
+{"id": "RQ51", "query": "藻类分泌物质抑制竞争者", "gold": ["KB011"], "group": "paraphrase"}
+{"id": "RQ52", "query": "桡足类摄食压力", "gold": ["KB012"], "group": "paraphrase"}
+{"id": "RQ53", "query": "藻类休眠体如何过冬", "gold": ["KB013"], "group": "paraphrase"}
+{"id": "RQ54", "query": "细胞被水流冲到一块", "gold": ["KB014"], "group": "paraphrase"}
+{"id": "RQ55", "query": "细菌把营养还给藻", "gold": ["KB015"], "group": "paraphrase"}
+{"id": "RQ56", "query": "石房蛤毒素来自哪种藻", "gold": ["KB017"], "group": "paraphrase"}
+{"id": "RQ57", "query": "凯伦藻为什么毒死鱼", "gold": ["KB018"], "group": "paraphrase"}
+{"id": "RQ58", "query": "长江口春季硅藻向甲藻演替", "gold": ["KB002", "KB019"], "group": "paraphrase"}
+{"id": "RQ59", "query": "贝类毒素限量 80 微克", "gold": ["KB030"], "group": "paraphrase"}
+{"id": "RQ60", "query": "黏土絮凝除藻", "gold": ["KB031"], "group": "paraphrase"}
+{"id": "RQ61", "query": "硫酸铜杀藻有什么副作用", "gold": ["KB032"], "group": "paraphrase"}
+{"id": "RQ62", "query": "控源减排多久见效", "gold": ["KB033"], "group": "paraphrase"}
+{"id": "RQ63", "query": "船舶压载水引入外来藻", "gold": ["KB035"], "group": "paraphrase"}
+{"id": "RQ64", "query": "腹泻性贝毒 记忆缺失性贝毒", "gold": ["KB036"], "group": "paraphrase"}
+{"id": "RQ65", "query": "赤潮之后为什么缺氧死鱼", "gold": ["KB039"], "group": "paraphrase"}
+{"id": "RQ66", "query": "下完大雨海边水变绿，过几天又发红，这是怎么回事", "gold": ["KB006", "KB001"], "group": "hard"}
+{"id": "RQ67", "query": "网箱底下发黑发臭和赤潮有没有关系", "gold": ["KB007", "KB008"], "group": "hard"}
+{"id": "RQ68", "query": "有些藻没有毒为什么也能把鱼憋死", "gold": ["KB016", "KB039"], "group": "hard"}
+{"id": "RQ69", "query": "卫星图上一大片绿色能不能直接报赤潮", "gold": ["KB022"], "group": "hard"}
+{"id": "RQ70", "query": "水里检测到藻的DNA就说明它在大量繁殖吗", "gold": ["KB025"], "group": "hard"}
+{"id": "RQ71", "query": "为什么水色恢复后贝类还不让卖", "gold": ["KB030", "KB037"], "group": "hard"}
+{"id": "RQ72", "query": "撒黏土为什么能把藻一起沉下去", "gold": ["KB031"], "group": "hard"}
+{"id": "RQ73", "query": "赤潮年年治为什么年年还有", "gold": ["KB008", "KB033"], "group": "hard"}
+{"id": "RQ74", "query": "甲藻凭什么在和硅藻竞争时占上风", "gold": ["KB002", "KB010"], "group": "hard"}
+{"id": "RQ75", "query": "夜间荧光仪读数突然升高说明什么", "gold": ["KB023"], "group": "hard"}
+{"id": "RQ76", "query": "水温升高是不是一定会爆发赤潮", "gold": ["KB004", "KB028"], "group": "hard"}
+{"id": "RQ77", "query": "赤潮后期为什么反而出现死鱼", "gold": ["KB039"], "group": "hard"}
+{"id": "RQ78", "query": "赤潮藻会跟着船跑到别的海域吗", "gold": ["KB035"], "group": "hard"}
+{"id": "RQ79", "query": "为什么不能只看水色而要坚持显微镜计数", "gold": ["KB024", "KB022"], "group": "hard"}
+{"id": "RQ80", "query": "什么情况下必须启动赤潮应急响应", "gold": ["KB026", "KB027"], "group": "hard"}
+{"id": "RQ81", "query": "往海里加铁会不会诱发赤潮", "gold": ["KB009"], "group": "hard"}
+{"id": "RQ82", "query": "远离排污口的海域为什么也会爆发赤潮", "gold": ["KB005", "KB014"], "group": "hard"}
+{"id": "RQ83", "query": "休眠孢子在赤潮年际变化中起什么作用", "gold": ["KB013"], "group": "hard"}
+{"id": "RQ84", "query": "细菌和藻类之间是合作还是对抗", "gold": ["KB015", "KB011"], "group": "hard"}
+{"id": "RQ85", "query": "赤潮毒素加热能破坏吗", "gold": ["KB036", "KB030"], "group": "hard"}
+{"id": "RQ86", "query": "贝类吃了毒藻为什么自己不死", "gold": ["KB037"], "group": "hard"}
+{"id": "RQ87", "query": "赤潮一年给渔业造成多大损失", "gold": ["KB038"], "group": "hard"}
+{"id": "RQ88", "query": "赤潮信息不公开会带来什么后果", "gold": ["KB040"], "group": "hard"}
+{"id": "RQ89", "query": "养殖密度多少才不容易诱发赤潮", "gold": ["KB034", "KB007"], "group": "hard"}
+{"id": "RQ90", "query": "为什么赤潮预报必须考虑风和分层", "gold": ["KB028", "KB003"], "group": "hard"}

@@ -1,49 +1,88 @@
-"""Evaluation scorer: rule-based first, optional LLM re-check.
+"""Rule-based scorer for the multi-agent evaluation suites.
 
-Design trade-offs:
-- Rule scoring (keyword-group coverage + citation check + tool-usage check) is
-  free, reproducible and explainable, but cannot recognize semantic paraphrase —
-  which is why each key-point group lists synonyms separated by "|";
-- LLM-as-judge is semantically fair but costs tokens and is not fully
-  reproducible. Production evaluation combines both: rules first, LLM re-check
-  for borderline samples.
+Scoring is intentionally deterministic: key-point synonyms + citation validity
++ required tool/modality evidence. The point of the harness is to compare code
+changes, not to reward prose style, so every rule is explicit and reproducible.
 """
+from __future__ import annotations
+
 import json
 import re
 from pathlib import Path
 
-PASS_SCORE = 0.6   # 覆盖 60% 关键词组即通过
+ROOT = Path(__file__).resolve().parents[1]
+PASS_SCORE = 0.6
 
 
 def load_tasks(path: Path) -> list[dict]:
-    return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
 
 
-def load_corpus_ids() -> set[str]:
-    corpus = Path(__file__).resolve().parents[1] / "knowledge" / "corpus.jsonl"
-    return {json.loads(line)["id"] for line in corpus.read_text(encoding="utf-8").splitlines()
-            if line.strip()}
+def load_valid_ids() -> tuple[set[str], set[str]]:
+    kb_ids = {json.loads(line)["id"]
+              for line in (ROOT / "knowledge" / "corpus.jsonl").read_text(encoding="utf-8").splitlines()
+              if line.strip()}
+    cases_path = ROOT / "knowledge" / "cases.jsonl"
+    case_ids = set()
+    if cases_path.exists():
+        case_ids = {json.loads(line)["id"] for line in
+                    cases_path.read_text(encoding="utf-8").splitlines() if line.strip()}
+    return kb_ids, case_ids
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", "", text or "").lower()
+
+
+def _tool_names(trace) -> set[str]:
+    return {e.get("tool") for e in (trace.tool_calls if trace else []) if e.get("tool")}
 
 
 def judge_task(task: dict, report: str, trace=None) -> dict:
-    report_norm = re.sub(r"\s+", "", report or "").lower()
+    kb_ids, case_ids = load_valid_ids()
+    report_norm = _norm(report)
+
     hits, misses = [], []
     for group in task.get("key_points", []):
-        alts = [a.strip().lower() for a in group.split("|")]
-        if any(a and a.replace(" ", "") in report_norm for a in alts):
+        alts = [_norm(a) for a in group.split("|") if a.strip()]
+        if any(alt and alt in report_norm for alt in alts):
             hits.append(group)
         else:
             misses.append(group)
     score = len(hits) / len(task["key_points"]) if task.get("key_points") else 0.0
 
-    citation_ids = set(re.findall(r"\[(KB\d+)\]", report or ""))
-    cite_ok = (bool(citation_ids) or not task.get("must_cite")) and (
-        not citation_ids or citation_ids <= load_corpus_ids()
-    )
-    tool_events = [e for e in (trace.tool_calls if trace else [])
-                   if e.get("tool") == "check_warning_threshold"]
-    tool_ok = (not task.get("needs_threshold_tool")) or bool(tool_events)
+    citation_ids = set(re.findall(r"\[((?:KB|CASE)[A-Z0-9]+(?:-[A-Z0-9]+)*)\]",
+                                  report or "", flags=re.I))
+    citation_ids = {c.upper() for c in citation_ids}
+    valid_ids = kb_ids | case_ids
+    cite_ok = True
+    if task.get("must_cite"):
+        cite_ok = bool(citation_ids) and citation_ids <= valid_ids
+    elif citation_ids:
+        cite_ok = citation_ids <= valid_ids
 
-    passed = score >= PASS_SCORE and cite_ok and tool_ok
+    has_case_cite = any(c.startswith("CASE") for c in citation_ids)
+    case_ok = (not task.get("needs_case")) or has_case_cite
+
+    used = _tool_names(trace)
+    tool_ok = True
+    if task.get("needs_threshold_tool"):
+        tool_ok &= "check_warning_threshold" in used
+    if task.get("needs_timeseries_tool"):
+        tool_ok &= "analyze_timeseries" in used
+    if task.get("needs_case_tool"):
+        tool_ok &= "case_search" in used
+
+    modality_ok = True
+    if task.get("needs_image"):
+        modality_ok &= "[IMG1]" in (report or "")
+    if task.get("needs_series"):
+        modality_ok &= "[TS1]" in (report or "")
+
+    passed = bool(score >= PASS_SCORE and cite_ok and tool_ok
+                  and modality_ok and case_ok)
     return {"score": round(score, 3), "hits": hits, "misses": misses,
-            "cite_ok": cite_ok, "tool_ok": tool_ok, "passed": passed}
+            "cite_ok": cite_ok, "case_ok": case_ok, "tool_ok": tool_ok,
+            "modality_ok": modality_ok, "passed": passed,
+            "n_citations": len(citation_ids), "tools_used": sorted(used)}

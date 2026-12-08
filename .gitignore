@@ -21,7 +21,13 @@ Thumbs.db
 .claude/
 
 # 训练数据与运行产物（可重建）
-data/
+# Keep the small public sample time series under data/real/; ignore the rest.
+data/*
+!data/real/
+data/real/*
+!data/real/*.csv
+!data/real/README.md
+data/real/uploads/
 runs/
 
 docs_plan_*.txt

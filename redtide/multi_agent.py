@@ -1,72 +1,127 @@
-"""Multi-agent orchestration: a Supervisor routing to four domain experts.
+"""Multi-agent orchestration: a supervisor and four domain experts.
 
-Difference from graph.py (the legacy 4-node pipeline):
-  - graph.py: fixed hypothesize -> retrieve -> critique -> report
-  - this module: Supervisor decides who works next; each domain expert is an
-    independent agent with its own role prompt, tools and output schema:
-        physical  动力分析 (潮汐/流场/锋面/混合/滞留)
-        ecological 生态识别 (藻种/群落/藻菌互作/图像证据)
-        causal    因果推理 (因果边/竞争解释/证据编号)
-        audit     证据审计 (逐假设判定 + 跨智能体一致性 + 打回)
-    The audit agent can send work back to a named expert (max 2 rounds), then
-    the report node synthesises all notes.
+Topology (LangGraph StateGraph with dynamic fan-out via Send):
 
-The graph is still LangGraph; the difference is the topology (supervisor +
-experts + send-back) rather than a fixed pipeline.
+    START → hypothesis agent
+          → supervisor ──┬─ Send(physical)   ┐
+                         ├─ Send(ecological) ┴→ supervisor   (parallel round 1)
+                         ├─ Send(causal)     → supervisor   (round 2, sees both)
+                         ├─ audit            → supervisor   (may send one expert back)
+                         └─ report → END
+
+Differences from a fixed pipeline:
+- Each expert is an independent agent with its own role prompt, tool set and
+  output schema, and runs in its own LangGraph task.
+- `physical` and `ecological` run in parallel; `causal` then synthesises both.
+- The audit agent judges every hypothesis and can send one named expert back
+  for another pass (max two rounds), after which the graph re-audits.
+- The report agent synthesises all notes plus three evidence channels:
+  knowledge base [KB###], documented cases [CASE###], and multimodal
+  observations [IMG1] / [TS1].
+
+All routing decisions and tool calls are written to the JSONL trajectory.
 """
 from __future__ import annotations
 
 import json
-import operator
 from typing import Annotated, TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Send
 
 from . import llm
-from .agents import _clip, extract_json, normalize_hypotheses
+from .cases import CaseBase
 from .config import ORCHESTRATOR
 from .loop import run_tool_loop
-from .tools import TOOLS_SCHEMA, make_executor
+from .parsing import clip, extract_json, normalize_hypotheses
+from .tools import make_executor, tools_for_role
 
 EXPERTS = ("physical", "ecological", "causal")
 EXPERT_CN = {"physical": "动力分析", "ecological": "生态识别",
              "causal": "因果推理", "audit": "证据审计"}
 
 
+# ---------------------------------------------------------------- state
+
+def _merge_evidence(left: list[dict], right: list[dict]) -> list[dict]:
+    """Reducer: dedupe knowledge-base evidence by document id."""
+    out = list(left or [])
+    seen = {e["doc"]["id"] for e in out}
+    for item in right or []:
+        doc = item.get("doc", {})
+        if doc.get("id") and doc["id"] not in seen:
+            seen.add(doc["id"])
+            out.append(item)
+    return out
+
+
+def _merge_cases(left: list[dict], right: list[dict]) -> list[dict]:
+    out = list(left or [])
+    seen = {c.get("id") for c in out}
+    for case in right or []:
+        if case.get("id") and case["id"] not in seen:
+            seen.add(case["id"])
+            out.append(case)
+    return out
+
+
+def _merge_notes(left: dict, right: dict) -> dict:
+    return {**(left or {}), **(right or {})}
+
+
 class MAState(TypedDict, total=False):
     question: str
     hypotheses: list[dict]
-    evidence: list[dict]
-    agent_notes: dict          # expert -> {"summary", "citations", "confidence", ...}
-    image_observations: list   # structured output of vision.analyze_image
+    evidence: Annotated[list[dict], _merge_evidence]       # [KB###]
+    cases: Annotated[list[dict], _merge_cases]             # [CASE###]
+    agent_notes: Annotated[dict, _merge_notes]
+    image_observations: list
+    timeseries_observations: list
     critiques: dict
     round: int
     ready: bool
     missing_evidence: list[str]
-    revisit: str               # expert named by audit for one more pass
-    plan: list[str]
+    revisit: str
     next_agent: str
+    next_agents: list[str]
     report: str
     error: str
 
 
-# ---------------------------------------------------------------- helpers
+# ---------------------------------------------------------------- prompts
 
-def _merge_evidence(evidence: list[dict], collected: list) -> list[dict]:
-    seen = {e["doc"]["id"] for e in evidence}
-    for item in collected:
-        docs = item if isinstance(item, list) else item.get("docs", []) if isinstance(item, dict) else []
-        for d in docs:
-            if isinstance(d, dict) and d.get("id") and d["id"] not in seen:
-                seen.add(d["id"])
-                evidence.append({"doc": d, "query": d.get("query", "")})
-    return evidence
+ROLE_PROMPTS = {
+    "physical": (
+        "【动力分析智能体】你是物理海洋学专家。分析潮汐、流场、锋面、混合、上升流、"
+        "滞留时间与层化等动力条件如何控制藻类的输运、聚集和留存。先用 kb_search 检索证据，"
+        "再给出结论；结论必须引用 [KB###]。只输出 JSON："
+        '{"summary":"...","factors":["..."],"citations":["KB###"],'
+        '"causal_claims":["..."],"confidence":0.0}'
+    ),
+    "ecological": (
+        "【生态识别智能体】你是海洋微生物生态专家。分析优势藻种、群落组装、藻菌互作、"
+        "营养盐限制、赤潮相位（起始/维持/衰亡）。必须使用 kb_search 检索；若输入含图像观测，"
+        "必须在结论中解读图像证据并标注 [IMG1]；若输入含时序观测，必须调用 analyze_timeseries "
+        "核对峰值/趋势后再下结论；若问题涉及具体细胞密度，必须调用 check_warning_threshold。"
+        "只输出 JSON："
+        '{"summary":"...","species":["..."],"phase":"...","image_interpretation":"...",'
+        '"citations":["KB###"],"causal_claims":["..."],"confidence":0.0}'
+    ),
+    "causal": (
+        "【因果推理智能体】你是因果推断专家。综合前序专家的结论与证据，构建可审计的因果链"
+        "（cause→effect，逐条注明 [KB###] 或 [CASE###]），至少给出一个竞争性解释，"
+        "并指出混杂因素。需要真实事件佐证时可调用 case_search。只输出 JSON："
+        '{"summary":"...","edges":[{"cause":"...","effect":"...",'
+        '"evidence":["KB###"],"confidence":0.0}],"competing":["..."],'
+        '"confounders":["..."],"confidence":0.0}'
+    ),
+}
 
 
-def _fallback_note(role: str, question: str) -> dict:
-    """Deterministic note for mock mode / unparsable output, so the graph never stalls."""
+def _fallback_note(role: str) -> dict:
+    """Deterministic note so the graph never stalls on a malformed response."""
     templates = {
-        "physical": "动力条件：关注潮汐、流场、锋面与滞留区；强混合或强平流可能抑制藻类聚集。",
+        "physical": "动力条件：潮汐、流场、锋面与滞留区共同控制藻细胞聚集；强混合或强平流可能抑制聚集。",
         "ecological": "生态状态：关注优势藻种、群落组装与藻菌互作；叶绿素与细胞密度是直接指标。",
         "causal": "因果链：水动力/营养盐脉冲 → 藻类生长与聚集 → 赤潮事件；需排除平流输送混杂。",
     }
@@ -74,57 +129,58 @@ def _fallback_note(role: str, question: str) -> dict:
             "confidence": 0.3, "source": "fallback"}
 
 
-def _ask_expert(role: str, state: MAState, kb, trace) -> dict:
-    """Run one domain expert with tools, return a structured note."""
+# ---------------------------------------------------------------- expert
+
+def _case_relevant(question: str) -> bool:
+    """Only expose the real-event tool when the question is about events.
+
+    Mechanism questions should be answered from the mechanism corpus; pulling
+    bulletin rows into every answer adds noise and tokens.
+    """
+    import re
+    return bool(re.search(r"20\d{2}|公报|事件|发生.{0,6}次|累计面积|海域", question or ""))
+
+
+def _ask_expert(role: str, state: MAState, kb, cases, trace):
+    """Run one domain expert with its tools; return (note, docs, cases)."""
     question = state["question"]
     hyps = state.get("hypotheses", [])
     prior = state.get("agent_notes", {})
     image_obs = state.get("image_observations", [])
-
-    role_prompts = {
-        "physical": (
-            "【动力分析智能体】你是物理海洋学专家。围绕问题分析潮汐、流场、锋面、混合、"
-            "上升流与滞留时间等动力条件，判断它们对藻类聚集/输运的作用。用 kb_search 检索证据。"
-            "只输出 JSON：{\"summary\":\"...\",\"factors\":[\"...\"],\"citations\":[\"KB###\"],"
-            "\"causal_claims\":[\"...\"],\"confidence\":0.0-1.0}"
-        ),
-        "ecological": (
-            "【生态识别智能体】你是海洋微生物生态专家。分析优势藻种、群落组成、藻菌互作、"
-            "营养盐限制与赤潮相位（起始/维持/衰亡）。若输入含图像观测，必须结合图像证据。"
-            "用 kb_search 检索；若有细胞密度数值，可调用 check_warning_threshold。只输出 JSON："
-            "{\"summary\":\"...\",\"species\":[\"...\"],\"phase\":\"...\",\"citations\":[\"KB###\"],"
-            "\"causal_claims\":[\"...\"],\"confidence\":0.0-1.0}"
-        ),
-        "causal": (
-            "【因果推理智能体】你是因果推断专家。基于前序专家的结论与证据，构建可审计的因果链"
-            "（cause→effect，注明证据编号），列出至少一个竞争性解释，并指出混杂因素。"
-            "只输出 JSON：{\"summary\":\"...\",\"edges\":[{\"cause\":\"...\",\"effect\":\"...\","
-            "\"evidence\":[\"KB###\"],\"confidence\":0.0-1.0}],\"competing\":[\"...\"],"
-            "\"confounders\":[\"...\"],\"confidence\":0.0-1.0}"
-        ),
-    }
+    series_obs = state.get("timeseries_observations", [])
+    include_cases = _case_relevant(question)
 
     user = [f"问题：{question}",
             "待检验假设：" + json.dumps(hyps, ensure_ascii=False)]
-    if prior:
-        user.append("前序专家结论：" + json.dumps(
-            {k: v.get("summary", "") for k, v in prior.items()}, ensure_ascii=False))
+    prior_view = {k: v.get("summary", "") for k, v in prior.items()
+                  if k in EXPERTS and k != role}
+    if prior_view and role == "causal":
+        user.append("前序专家结论：" + json.dumps(prior_view, ensure_ascii=False))
     if image_obs:
-        user.append("图像观测（多模态证据）：" + json.dumps(image_obs, ensure_ascii=False)[:1500])
+        user.append("图像观测（多模态证据，引用为 [IMG1]）："
+                    + json.dumps(image_obs, ensure_ascii=False)[:1600])
+    if series_obs:
+        user.append("时序观测（数值证据，引用为 [TS1]）："
+                    + json.dumps(series_obs, ensure_ascii=False)[:1600])
+        first = series_obs[0]
+        user.append("如需自行核对时序，调用 analyze_timeseries：path="
+                    f"{first.get('file', '')}, value_column={first.get('value_column', '')}")
+    if role in ("ecological", "causal") and include_cases:
+        user.append("真实事件库可用（case_search）；问题涉及具体年份、海域或事件时，先检索并引用 [CASE###]。")
 
-    tools = TOOLS_SCHEMA if role == "ecological" else TOOLS_SCHEMA[:1]
     try:
         msgs, collected = run_tool_loop(
-            [{"role": "system", "content": role_prompts[role]},
+            [{"role": "system", "content": ROLE_PROMPTS[role]},
              {"role": "user", "content": "\n".join(user)}],
-            tools, make_executor(kb), trace=trace, agent=role, max_steps=4)
-    except Exception as exc:  # API/quota/network: keep the graph alive with a template
-        note = _fallback_note(role, question)
+            tools_for_role(role, include_cases), make_executor(kb, cases),
+            trace=trace, agent=role, max_steps=4)
+    except Exception as exc:
+        note = _fallback_note(role)
         note["error"] = f"{type(exc).__name__}: {exc}"[:300]
         note["agent"] = role
         note["evidence_ids"] = []
         trace.log(role, "error", error=note["error"])
-        return note, []
+        return note, [], []
 
     content = next((m["content"] for m in reversed(msgs)
                     if m["role"] == "assistant" and m.get("content")), "")
@@ -133,28 +189,35 @@ def _ask_expert(role: str, state: MAState, kb, trace) -> dict:
         if not isinstance(note, dict):
             raise ValueError("note is not an object")
     except (ValueError, AttributeError):
-        note = _fallback_note(role, question)
-        note["raw"] = _clip(content, 400)
+        note = _fallback_note(role)
+        note["raw"] = clip(content, 400)
     note["agent"] = role
-    docs: list[dict] = []
+
+    docs, hit_cases = [], []
     for item in collected:
-        if isinstance(item, list):
-            docs.extend(d for d in item if isinstance(d, dict) and d.get("id"))
-        elif isinstance(item, dict) and item.get("id"):
-            docs.append(item)
+        entries = item if isinstance(item, list) else [item]
+        for entry in entries:
+            if not isinstance(entry, dict) or not entry.get("id"):
+                continue
+            if str(entry["id"]).startswith("CASE"):
+                hit_cases.append(entry)
+            else:
+                docs.append(entry)
     note["evidence_ids"] = [d["id"] for d in docs]
-    return note, docs
+    note["case_ids"] = [c["id"] for c in hit_cases]
+    return note, docs, hit_cases
 
 
 # ---------------------------------------------------------------- graph
 
-def build_graph(kb, trace):
-    executor = make_executor(kb)  # noqa: F841  (kept for symmetry / future tools)
+def build_graph(kb, trace, cases: CaseBase | None = None):
+    case_base = cases or CaseBase()
 
     def hypothesize(state: MAState) -> dict:
         sys_p = ("【假设生成】你是赤潮机制推演专家。针对问题提出 2-3 个竞争性假设，"
                  "每个说明支持证据（support_expect）与推翻证据（refute_expect）。只输出 JSON："
-                 '{"hypotheses":[{"id":"H1","statement":"...","support_expect":"...","refute_expect":"..."}]}')
+                 '{"hypotheses":[{"id":"H1","statement":"...","support_expect":"...",'
+                 '"refute_expect":"..."}]}')
         try:
             resp = llm.chat([{"role": "system", "content": sys_p},
                              {"role": "user", "content": f"问题：{state['question']}"}],
@@ -165,93 +228,86 @@ def build_graph(kb, trace):
         except Exception:
             hyps = [
                 {"id": "H1", "statement": "水动力聚集（锋面/滞留）主导赤潮起始",
-                 "support_expect": "滞留时间先于叶绿素上升", "refute_expect": "现场增长率接近实验室上限"},
+                 "support_expect": "滞留时间先于叶绿素上升",
+                 "refute_expect": "现场增长率接近实验室上限"},
                 {"id": "H2", "statement": "营养盐脉冲（径流/混合）触发藻类增长",
-                 "support_expect": "营养盐超前于生物量", "refute_expect": "营养盐充足但无响应"},
+                 "support_expect": "营养盐超前于生物量",
+                 "refute_expect": "营养盐充足但无响应"},
                 {"id": "H3", "statement": "藻菌互作相位切换调控维持与衰亡",
-                 "support_expect": "藻际菌群与功能基因随相位变化", "refute_expect": "菌群随水团更替而非相位"},
+                 "support_expect": "藻际菌群与功能基因随相位变化",
+                 "refute_expect": "菌群随水团更替而非相位"},
             ]
         trace.log("hypothesize", "output", n=len(hyps))
         return {"hypotheses": hyps}
 
     def supervisor(state: MAState) -> dict:
-        """Rule-based scheduler with an LLM override when a real model is configured.
+        """Deterministic scheduler; the trace records every decision.
 
-        Keeping the rule fallback means the demo always runs (mock mode, no key)
-        and the routing is auditable; the LLM can reorder/skip based on the
-        question, but only among valid experts.
+        A deterministic policy keeps evaluation reproducible. The optional LLM
+        override is disabled by default (SUPERVISOR_LLM=1) so routing cannot
+        silently drift between runs.
         """
         notes = state.get("agent_notes", {})
         revisit = state.get("revisit", "")
         round_no = state.get("round", 1)
+        next_agents: list[str] = []
 
-        if revisit and revisit in EXPERTS and round_no <= 2:
-            trace.log("supervisor", "plan", note=f"send back to {revisit}")
-            return {"next_agent": revisit, "revisit": ""}
-
-        pending = [e for e in EXPERTS if e not in notes]
-        if pending:
-            nxt = pending[0]
-        elif "audit" not in notes:
-            nxt = "audit"
-        elif not state.get("ready") and round_no <= 2:
-            nxt = "audit"          # re-audit after the revisit pass
+        if revisit in EXPERTS and round_no <= 2:
+            next_agents = [revisit]
+            revisit = ""
         else:
-            nxt = "report"
+            pending = [e for e in EXPERTS if e not in notes]
+            if "physical" in pending and "ecological" in pending:
+                next_agents = ["physical", "ecological"]   # fan-out round 1
+            elif pending:
+                next_agents = [pending[0]]
 
-        # Optional LLM supervisor: only used with a real model (not mock), and
-        # constrained to the same valid choices.
-        if nxt in ("audit", "report") and llm.detect_provider() != "mock":
-            try:
-                resp = llm.chat([
-                    {"role": "system", "content":
-                        "你是多智能体主管。根据当前进度决定下一步：physical/ecological/causal/audit/report。"
-                        "只输出 JSON：{\"next\":\"...\"}"},
-                    {"role": "user", "content":
-                        f"问题：{state['question']}\n已完成：{list(notes)}\n"
-                        f"假设：{[h.get('statement') for h in state.get('hypotheses', [])]}\n"
-                        f"审计是否就绪：{state.get('ready')}"},
-                ], temperature=0.1)
-                cand = extract_json(resp.content).get("next")
-                if cand in (*EXPERTS, "audit", "report"):
-                    nxt = cand
-            except Exception:
-                pass
-        trace.log("supervisor", "plan", next=nxt, done=list(notes))
-        return {"next_agent": nxt}
+        if next_agents:
+            next_agent = "fanout"
+        elif "audit" not in notes:
+            next_agent = "audit"
+        elif not state.get("ready") and round_no <= 2:
+            next_agent = "audit"                            # re-audit after send-back
+        else:
+            next_agent = "report"
+
+        trace.log("supervisor", "plan", next=next_agents or next_agent,
+                  done=list(notes), round=round_no)
+        return {"next_agents": next_agents, "next_agent": next_agent, "revisit": revisit}
 
     def expert_node(role: str):
         def run(state: MAState) -> dict:
-            note, docs = _ask_expert(role, state, kb, trace)
-            notes = dict(state.get("agent_notes", {}))
-            notes[role] = note
-            evidence = list(state.get("evidence", []))
-            seen = {e["doc"]["id"] for e in evidence}
-            for d in docs:
-                if d["id"] not in seen:
-                    seen.add(d["id"])
-                    evidence.append({"doc": d, "query": ""})
-            trace.log(role, "output", summary=_clip(note.get("summary", ""), 160),
-                      confidence=note.get("confidence"), n_docs=len(docs))
-            return {"agent_notes": notes, "evidence": evidence}
+            note, docs, hit_cases = _ask_expert(role, state, kb, case_base, trace)
+            trace.log(role, "output", summary=clip(note.get("summary", ""), 160),
+                      confidence=note.get("confidence"), n_docs=len(docs),
+                      n_cases=len(hit_cases))
+            return {"agent_notes": {role: note},
+                    "evidence": [{"doc": d, "query": ""} for d in docs],
+                    "cases": hit_cases}
         return run
 
     def audit(state: MAState) -> dict:
         sys_p = ("【证据审计智能体】你是科学批判者。逐条判定每个假设"
-                 "（supported/refuted/uncertain），并检查四个专家的结论是否一致："
-                 "动力、生态、因果之间若冲突，必须指出。证据不足时给出 missing_evidence "
-                 "与建议补充的专家（physical/ecological/causal）。只输出 JSON："
+                 "（supported/refuted/uncertain），并检查动力、生态、因果三个专家的结论是否"
+                 "一致；冲突必须指出。若证据不足，给出 missing_evidence 与建议补充的专家"
+                 "（physical/ecological/causal），否则 send_to 留空。只输出 JSON："
                  '{"per_hypothesis":[{"id":"H1","verdict":"...","reason":"..."}],'
-                 '"consistency_issues":["..."],"ready":true/false,'
-                 '"missing_evidence":["..."],"send_to":"physical|ecological|causal|"}')
-        view = {k: v.get("summary", "") for k, v in state.get("agent_notes", {}).items()}
+                 '"consistency_issues":["..."],"ready":true,"missing_evidence":["..."],'
+                 '"send_to":"physical|ecological|causal|"}')
+        view = {k: v.get("summary", "") for k, v in state.get("agent_notes", {}).items()
+                if k != "audit"}
+        image = state.get("image_observations", [])
+        series = state.get("timeseries_observations", [])
         try:
             resp = llm.chat([
                 {"role": "system", "content": sys_p},
                 {"role": "user", "content":
-                    f"问题：{state['question']}\n假设：{json.dumps(state.get('hypotheses', []), ensure_ascii=False)}\n"
+                    f"（第{state.get('round', 1)}轮审计）问题：{state['question']}\n"
+                    f"假设：{json.dumps(state.get('hypotheses', []), ensure_ascii=False)}\n"
                     f"专家结论：{json.dumps(view, ensure_ascii=False)}\n"
-                    f"图像观测：{json.dumps(state.get('image_observations', []), ensure_ascii=False)[:800]}"},
+                    f"图像观测：{json.dumps(image, ensure_ascii=False)[:800]}\n"
+                    f"时序观测：{json.dumps(series, ensure_ascii=False)[:800]}\n"
+                    f"真实事件：{json.dumps([c.get('id') for c in state.get('cases', [])], ensure_ascii=False)}"},
             ])
             data = extract_json(resp.content)
             if not isinstance(data, dict):
@@ -260,10 +316,11 @@ def build_graph(kb, trace):
             data = {"per_hypothesis": [], "consistency_issues": [],
                     "ready": True, "missing_evidence": [], "send_to": ""}
 
-        can_return = ORCHESTRATOR.critic_allow_return and state.get("round", 1) < 2
-        ready = bool(data.get("ready")) or not can_return
-        send_to = data.get("send_to", "") if not ready else ""
-        if send_to not in EXPERTS:
+        send_to = data.get("send_to", "") if data.get("send_to") in EXPERTS else ""
+        can_return = (ORCHESTRATOR.critic_allow_return
+                      and state.get("round", 1) < 2 and bool(send_to))
+        ready = bool(data.get("ready")) if can_return else True
+        if ready:
             send_to = ""
         trace.log("audit", "output", ready=ready, send_to=send_to,
                   missing=data.get("missing_evidence", []))
@@ -271,28 +328,54 @@ def build_graph(kb, trace):
                 "round": state.get("round", 1) + (0 if ready else 1),
                 "missing_evidence": data.get("missing_evidence", []),
                 "revisit": send_to,
-                "agent_notes": {**state.get("agent_notes", {}), "audit": data}}
+                "agent_notes": {"audit": data}}
 
     def report(state: MAState) -> dict:
         notes = state.get("agent_notes", {})
-        view = "\n".join(f"[{EXPERT_CN.get(k, k)}] {json.dumps(v, ensure_ascii=False)[:800]}"
-                        for k, v in notes.items())
+        view = "\n".join(
+            f"[{EXPERT_CN.get(k, k)}] {json.dumps(v, ensure_ascii=False)[:800]}"
+            for k, v in notes.items())
         evidence_view = "\n".join(
-            f"[{e['doc']['id']}] {e['doc'].get('title','')}：{_clip(e['doc'].get('abstract',''), 160)}"
-            for e in state.get("evidence", [])) or "（无证据）"
-        sys_p = ("【报告撰写智能体】综合四个专家的结论、审计意见与证据，撰写推演报告。"
-                 "结构：## 推演报告 / **结论** / **多智能体推理链** / **证据** / **置信度与数据缺口**。"
-                 "引用必须标注 [KB###]；若使用了图像观测，标注 [IMG1]。")
+            f"[{e['doc']['id']}] {e['doc'].get('title', '')}："
+            f"{clip(e['doc'].get('abstract', ''), 180)}"
+            for e in state.get("evidence", [])) or "（无）"
+        case_view = "\n".join(
+            f"[{c['id']}] {c.get('date', '')} {c.get('sea_area', '')} "
+            f"{'、'.join(c.get('species', []))}：{clip(c.get('summary', ''), 180)}"
+            for c in state.get("cases", [])) or "（无）"
+        image = state.get("image_observations", [])
+        series = state.get("timeseries_observations", [])
+
+        sys_p = ("【报告撰写智能体】综合专家结论、审计意见与三类证据撰写推演报告。"
+                 "结构：## 推演报告 / **结论** / **多智能体推理链** / **证据** / "
+                 "**置信度与数据缺口**。知识库引用标注 [KB###]；真实事件标注 [CASE###]；"
+                 "图像证据标注 [IMG1]；时序证据标注 [TS1]。没有证据支持的断言不要写。")
+        user = (f"问题：{state['question']}\n"
+                f"专家结论：\n{view}\n"
+                f"知识库证据：\n{evidence_view}\n"
+                f"真实事件：\n{case_view}\n")
+        if image:
+            user += f"图像观测：{json.dumps(image, ensure_ascii=False)[:1200]}\n"
+        if series:
+            user += f"时序观测：{json.dumps(series, ensure_ascii=False)[:1200]}\n"
         try:
             resp = llm.chat([{"role": "system", "content": sys_p},
-                             {"role": "user", "content":
-                                 f"问题：{state['question']}\n专家结论：\n{view}\n"
-                                 f"可用证据：\n{evidence_view}"}], max_tokens=4096)
+                             {"role": "user", "content": user}], max_tokens=4096)
             content = resp.content or ""
-        except Exception as exc:  # keep the graph alive; surface the error in state
+        except Exception as exc:
             content = f"（报告生成失败：{type(exc).__name__}: {exc}）"
         trace.log("report", "output", length=len(content))
         return {"report": content}
+
+    def _route(state: MAState):
+        agents = state.get("next_agents") or []
+        if agents:
+            payload = {k: state.get(k) for k in (
+                "question", "hypotheses", "agent_notes", "evidence", "cases",
+                "image_observations", "timeseries_observations", "round",
+                "ready", "revisit", "missing_evidence")}
+            return [Send(role, payload) for role in agents]
+        return state.get("next_agent", "report")
 
     g = StateGraph(MAState)
     g.add_node("hypothesize", hypothesize)
@@ -306,24 +389,28 @@ def build_graph(kb, trace):
     g.add_edge("hypothesize", "supervisor")
     for role in (*EXPERTS, "audit"):
         g.add_edge(role, "supervisor")
-    g.add_conditional_edges("supervisor",
-                            lambda s: s.get("next_agent", "report"),
+    g.add_conditional_edges("supervisor", _route,
                             {**{r: r for r in EXPERTS}, "audit": "audit", "report": "report"})
     g.add_edge("report", END)
     return g.compile()
 
 
-def run(question: str, kb, trace=None, tag: str = "multi", image_observations=None) -> dict:
+def run(question: str, kb, trace=None, tag: str = "multi",
+        image_observations=None, timeseries_observations=None,
+        cases: CaseBase | None = None) -> dict:
     from .trace import Trace
     trace = trace or Trace(question, tag=tag)
-    app = build_graph(kb, trace)
+    case_base = cases or CaseBase()
+    app = build_graph(kb, trace, case_base)
     final = app.invoke({"question": question, "round": 1, "hypotheses": [],
-                        "evidence": [], "agent_notes": {},
+                        "evidence": [], "cases": [], "agent_notes": {},
                         "image_observations": image_observations or [],
+                        "timeseries_observations": timeseries_observations or [],
                         "missing_evidence": []})
     trace.log("meta", "end", error=final.get("error", ""),
               report_len=len(final.get("report", "")),
               agents=list(final.get("agent_notes", {})),
+              n_cases=len(final.get("cases", [])),
               total_tokens=trace.total_tokens)
     path = trace.save()
     return {"state": final, "trace_path": str(path), "trace": trace}

@@ -1,4 +1,4 @@
-"""Domain knowledge base: FAISS vector search + metadata management.
+"""Domain knowledge base: dense FAISS search + BM25, fused for hybrid retrieval.
 
 The corpus ships as 40 built-in Chinese teaching entries on red tide
 (knowledge/corpus.jsonl, compiled from public domain knowledge — replace the
@@ -7,6 +7,11 @@ file with your own corpus in any language and the index rebuilds itself).
 Index invalidation: meta.json records the embedding provider plus a content
 hash of the corpus; if either changes the index rebuilds automatically —
 this avoids the classic accident of querying new vectors against an old index.
+
+Retrieval modes (config.RETRIEVAL.mode):
+  hybrid  dense + BM25 fused with Reciprocal Rank Fusion (default)
+  vector  dense only
+  bm25    lexical only
 """
 import hashlib
 import json
@@ -18,8 +23,9 @@ try:
 except ImportError:      # fall back to numpy search if faiss is missing
     faiss = None
 
-from .config import KB_CORPUS, KB_DIR
+from .config import KB_CORPUS, KB_DIR, RETRIEVAL
 from .embeddings import Embedder
+from .retrieval import BM25, rrf_fuse
 
 INDEX_FILE = KB_DIR / "index.npz"
 META_FILE = KB_DIR / "meta.json"
@@ -44,6 +50,16 @@ class KnowledgeBase:
         self.embedder = Embedder(provider)
         self.entries = load_corpus()
         self._index = None  # faiss.IndexFlatIP, built lazily
+        self._bm25 = None
+
+    def _entry_text(self, entry: dict) -> str:
+        return (f"{entry['title']}。{entry['abstract']} "
+                f"关键词：{'、'.join(entry['keywords'])}")
+
+    def _ensure_bm25(self) -> BM25:
+        if self._bm25 is None:
+            self._bm25 = BM25([self._entry_text(e) for e in self.entries])
+        return self._bm25
 
     # ---- build / load ----
 
@@ -67,8 +83,7 @@ class KnowledgeBase:
 
     def build(self):
         KB_DIR.mkdir(parents=True, exist_ok=True)
-        texts = [f"{e['title']}。{e['abstract']} 关键词：{'、'.join(e['keywords'])}"
-                 for e in self.entries]
+        texts = [self._entry_text(e) for e in self.entries]
         vecs = self.embedder.embed_documents(texts)
         np.savez(INDEX_FILE, vecs=vecs)
         META_FILE.write_text(json.dumps({
@@ -100,18 +115,42 @@ class KnowledgeBase:
         ids = np.argsort(-sims)[:top_k]
         return sims[ids].tolist(), ids.tolist()
 
-    def search(self, query: str, top_k: int = 3) -> list[dict]:
+    def _vector_ranking(self, query: str, n: int) -> tuple[list[int], list[float]]:
         qvec = self.embedder.embed_query(query)
         fn = self._faiss_search if faiss is not None else self._numpy_search
-        scores, ids = fn(qvec, min(top_k, len(self.entries)))
+        scores, ids = fn(qvec, min(n, len(self.entries)))
+        pairs = [(int(i), float(s)) for s, i in zip(scores, ids) if i >= 0]
+        return [i for i, _ in pairs], [s for _, s in pairs]
+
+    def search(self, query: str, top_k: int = 3, mode: str | None = None) -> list[dict]:
+        """Return the top-k entries under the configured retrieval mode."""
+        mode = (mode or RETRIEVAL.mode or "hybrid").lower()
+        n = min(len(self.entries), max(top_k * 4, top_k))
+        vec_ids, vec_scores = self._vector_ranking(query, n)
+        vec_score = {i: s for i, s in zip(vec_ids, vec_scores)}
+
+        if mode == "vector" or mode == "dense":
+            order = vec_ids[:top_k]
+            detail = {i: {"vector_score": round(vec_score.get(i, 0.0), 4)} for i in order}
+        else:
+            bm_scores = self._ensure_bm25().scores(query)
+            bm_ids = sorted(range(len(bm_scores)), key=lambda i: -bm_scores[i])[:n]
+            if mode == "bm25":
+                order = bm_ids[:top_k]
+                detail = {i: {"bm25_score": round(bm_scores[i], 4)} for i in order}
+            else:  # hybrid
+                fused = rrf_fuse([vec_ids, bm_ids])
+                order = sorted(fused, key=lambda i: -fused[i])[:top_k]
+                detail = {i: {"fused_score": round(fused[i], 5),
+                              "vector_score": round(vec_score.get(i, 0.0), 4),
+                              "bm25_score": round(bm_scores[i], 4)} for i in order}
+
         out = []
-        for s, i in zip(scores, ids):
-            if i < 0:
-                continue
+        for i in order:
             e = self.entries[int(i)]
             out.append({"id": e["id"], "title": e["title"], "abstract": e["abstract"],
                         "keywords": e["keywords"], "category": e["category"],
-                        "score": round(float(s), 4)})
+                        **detail[i]})
         return out
 
     def stats(self) -> dict:
@@ -119,4 +158,4 @@ class KnowledgeBase:
         for e in self.entries:
             by_cat[e["category"]] = by_cat.get(e["category"], 0) + 1
         return {"entries": len(self.entries), "categories": by_cat,
-                "embedding": self.provider}
+                "embedding": self.provider, "retrieval_mode": RETRIEVAL.mode}

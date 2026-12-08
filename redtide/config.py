@@ -54,8 +54,9 @@ class LLMConfig:
 class RetrievalConfig:
     # local = local BGE Chinese model (free, offline, reproducible); zhipu = GLM embedding-3
     embedding_provider: str = os.getenv("EMBEDDING_PROVIDER", "local")
-    top_k: int = _env_int("RETRIEVAL_TOP_K", 3)
-    query_rewrite: bool = _env_bool("RETRIEVAL_QUERY_REWRITE", False)  # optimization 1
+    top_k: int = _env_int("RETRIEVAL_TOP_K", 4)
+    mode: str = os.getenv("RETRIEVAL_MODE", "hybrid")  # hybrid | vector | bm25
+    query_rewrite: bool = _env_bool("RETRIEVAL_QUERY_REWRITE", False)
 
 
 @dataclass

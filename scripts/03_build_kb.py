@@ -29,4 +29,5 @@ for q in ["为什么雨后容易爆发赤潮",
           "赤潮治理最主流的应急技术是什么"]:
     print(f"\n查询：{q}")
     for d in kb.search(q, top_k=2):
-        print(f"  [{d['id']}] ({d['score']}) {d['title']}  —  {d['category']}")
+        score = d.get("fused_score", d.get("vector_score", d.get("bm25_score", "")))
+        print(f"  [{d['id']}] ({score}) {d['title']}  —  {d['category']}")

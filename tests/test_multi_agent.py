@@ -30,6 +30,8 @@ class MultiAgentTests(unittest.TestCase):
                                 {"physical", "ecological", "causal", "audit"})
         self.assertTrue(state.get("report"))
         self.assertTrue(res["trace_path"])
+        plans = [e for e in res["trace"].events if e["action"] == "plan"]
+        self.assertEqual(plans[0]["next"], ["physical", "ecological"])
 
     def test_audit_send_back(self):
         from redtide import multi_agent

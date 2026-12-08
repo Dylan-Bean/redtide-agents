@@ -54,5 +54,30 @@ def check_warning_threshold(species: str, cell_density: float) -> str:
                     {"species": species, "cell_density": cell_density})
 
 
+@mcp.tool()
+def analyze_timeseries(path: str, value_column: str = "", threshold: float | None = None) -> str:
+    """分析监测时序 CSV：峰值、趋势、突变点、月度均值与超阈情况。"""
+    args = {"path": path}
+    if value_column:
+        args["value_column"] = value_column
+    if threshold is not None:
+        args["threshold"] = threshold
+    return executor("analyze_timeseries", args)
+
+
+@mcp.tool()
+def case_search(query: str = "", year: int | None = None, sea_area: str = "",
+                species: str = "", top_k: int = 5) -> str:
+    """检索《中国海洋灾害公报》记录的真实赤潮事件（年份、海域、藻种、面积、来源）。"""
+    args = {"query": query, "top_k": top_k}
+    if year is not None:
+        args["year"] = year
+    if sea_area:
+        args["sea_area"] = sea_area
+    if species:
+        args["species"] = species
+    return executor("case_search", args)
+
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")

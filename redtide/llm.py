@@ -187,13 +187,29 @@ def _chat_deepseek(messages, tools, cfg: LLM, temperature, max_tokens) -> LLMRes
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
-    with httpx.Client(timeout=180) as cli:
-        r = cli.post(DEEPSEEK_BASE_URL.rstrip("/") + "/chat/completions",
-                     headers={"Authorization": f"Bearer {key}",
-                              "Content-Type": "application/json"},
-                     json=payload)
-        r.raise_for_status()
-        data = r.json()
+
+    data = None
+    last_exc = None
+    for attempt in range(4):
+        try:
+            with httpx.Client(timeout=180) as cli:
+                r = cli.post(DEEPSEEK_BASE_URL.rstrip("/") + "/chat/completions",
+                             headers={"Authorization": f"Bearer {key}",
+                                      "Content-Type": "application/json"},
+                             json=payload)
+            if r.status_code == 429 or r.status_code >= 500:
+                raise httpx.HTTPStatusError(
+                    f"retryable status {r.status_code}", request=r.request, response=r)
+            r.raise_for_status()
+            data = r.json()
+            break
+        except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+            last_exc = exc
+            if attempt == 3:
+                raise
+            time.sleep(2 * (attempt + 1))
+    if data is None:
+        raise last_exc or RuntimeError("DeepSeek request failed")
     msg = data["choices"][0]["message"]
     tcs = [ToolCall(id=tc["id"], name=tc["function"]["name"],
                     arguments=json.loads(tc["function"].get("arguments") or "{}"))
@@ -241,11 +257,12 @@ def _chat_anthropic_compat(messages, tools, cfg: LLM, temperature, max_tokens) -
 
 def _latest_system_tag(messages) -> str:
     """Which agent role is calling? Matched against the Chinese role tags
-    used in agents.py system prompts."""
+    used in the multi-agent system prompts."""
     for m in reversed(messages):
         if m["role"] == "system":
             c = m["content"]
-            for tag in ("假设生成", "证据检索", "审计批判", "报告撰写", "查询改写"):
+            for tag in ("假设生成", "动力分析", "生态识别", "因果推理",
+                        "证据审计", "审计批判", "报告撰写", "查询改写"):
                 if tag in c:
                     return tag
     return ""
@@ -275,6 +292,34 @@ def _chat_mock(messages, tools, cfg: LLM, temperature, max_tokens) -> LLMRespons
         return LLMResponse(content=content, prompt_tokens=500, completion_tokens=180,
                            provider="mock")
 
+    if tag in ("动力分析", "生态识别", "因果推理"):
+        if not _has_tool_result(messages):
+            tc = ToolCall(id="mock_" + uuid.uuid4().hex[:8], name="kb_search",
+                          arguments={"query": question, "top_k": 3})
+            return LLMResponse(content="", tool_calls=[tc],
+                               prompt_tokens=400, completion_tokens=30, provider="mock")
+        docs = []
+        try:
+            docs = json.loads(messages[-1]["content"])
+        except (json.JSONDecodeError, TypeError):
+            pass
+        cites = [d.get("id") for d in docs if isinstance(d, dict)][:3] or ["KB001"]
+        note = {"summary": f"（mock {tag}）围绕「{question[:30]}」的要点已由知识库证据支持。",
+                "citations": cites, "confidence": 0.6}
+        if tag == "动力分析":
+            note["factors"] = ["层化", "锋面辐聚", "滞留时间"]
+        elif tag == "生态识别":
+            note["species"] = ["夜光藻", "东海原甲藻"]
+            note["phase"] = "起始期"
+            note["image_interpretation"] = "图像目标呈斑块状分布 [IMG1]。"
+        else:
+            note["edges"] = [{"cause": "营养盐脉冲", "effect": "藻类增殖",
+                              "evidence": cites, "confidence": 0.5}]
+            note["competing"] = ["物理聚集为主"]
+            note["confounders"] = ["平流输送"]
+        return LLMResponse(content=json.dumps(note, ensure_ascii=False),
+                           prompt_tokens=600, completion_tokens=120, provider="mock")
+
     if tag == "查询改写":
         queries = [question, question + " 机制 营养盐 水文", question + " 监测 阈值 治理"]
         return LLMResponse(content=json.dumps({"queries": queries}, ensure_ascii=False),
@@ -293,16 +338,18 @@ def _chat_mock(messages, tools, cfg: LLM, temperature, max_tokens) -> LLMRespons
         return LLMResponse(content=f"已检索 {len(docs)} 条证据：{titles}",
                            prompt_tokens=600, completion_tokens=80, provider="mock")
 
-    if tag == "审计批判":
+    if tag in ("证据审计", "审计批判"):
         # 默认一轮即通过；REDTIDE_MOCK_CRITIC_RETURN=1 时强制打回一次（测打回链路）
         send_back = os.getenv("REDTIDE_MOCK_CRITIC_RETURN") == "1" and \
-            not any("补充检索" in (m.get("content") or "") for m in messages if m["role"] == "tool")
+            not any("第二轮" in (m.get("content") or "") for m in messages if m["role"] == "user")
         verdict = {"per_hypothesis": [
             {"id": "H1", "verdict": "uncertain" if send_back else "supported",
              "reason": "教学 mock 判定"},
             {"id": "H2", "verdict": "refuted", "reason": "教学 mock 判定"}],
             "ready": not send_back,
-            "missing_evidence": ["需要更多营养盐过程证据"] if send_back else []}
+            "missing_evidence": ["需要更多营养盐过程证据"] if send_back else [],
+            "send_to": "physical" if send_back else "",
+            "consistency_issues": []}
         return LLMResponse(content=json.dumps(verdict, ensure_ascii=False),
                            prompt_tokens=700, completion_tokens=120, provider="mock")
 

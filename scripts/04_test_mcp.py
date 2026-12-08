@@ -59,6 +59,19 @@ try:
     out = recv()["result"]["content"][0]["text"]
     print("4) tools/call check_warning_threshold ->", out, flush=True)
 
+    send({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+          "params": {"name": "case_search",
+                     "arguments": {"year": 2023, "top_k": 2}}})
+    out = recv()["result"]["content"][0]["text"]
+    print("5) tools/call case_search ->", out[:260], "…", flush=True)
+
+    send({"jsonrpc": "2.0", "id": 6, "method": "tools/call",
+          "params": {"name": "analyze_timeseries",
+                     "arguments": {"path": "data/real/sccoos_scripps_2023_2024.csv",
+                                   "value_column": "Avg_Chloro"}}})
+    out = recv()["result"]["content"][0]["text"]
+    print("6) tools/call analyze_timeseries ->", out[:260], "…", flush=True)
+
     print("\nMCP 协议自测通过 ✓")
 finally:
     proc.terminate()
