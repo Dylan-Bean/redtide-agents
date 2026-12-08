@@ -19,6 +19,12 @@ def load_tasks(path: Path) -> list[dict]:
     return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
 
 
+def load_corpus_ids() -> set[str]:
+    corpus = Path(__file__).resolve().parents[1] / "knowledge" / "corpus.jsonl"
+    return {json.loads(line)["id"] for line in corpus.read_text(encoding="utf-8").splitlines()
+            if line.strip()}
+
+
 def judge_task(task: dict, report: str, trace=None) -> dict:
     report_norm = re.sub(r"\s+", "", report or "").lower()
     hits, misses = [], []
@@ -30,7 +36,10 @@ def judge_task(task: dict, report: str, trace=None) -> dict:
             misses.append(group)
     score = len(hits) / len(task["key_points"]) if task.get("key_points") else 0.0
 
-    cite_ok = (not task.get("must_cite")) or bool(re.search(r"\[KB\d+\]", report or ""))
+    citation_ids = set(re.findall(r"\[(KB\d+)\]", report or ""))
+    cite_ok = (bool(citation_ids) or not task.get("must_cite")) and (
+        not citation_ids or citation_ids <= load_corpus_ids()
+    )
     tool_events = [e for e in (trace.tool_calls if trace else [])
                    if e.get("tool") == "check_warning_threshold"]
     tool_ok = (not task.get("needs_threshold_tool")) or bool(tool_events)

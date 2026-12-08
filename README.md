@@ -10,20 +10,35 @@ Built with GLM API + LangGraph + FAISS + MCP + Streamlit, plus a full evaluation
 
 ## Architecture
 
+Two orchestration modes share the same knowledge base, tools and report format:
+
+**Multi-agent mode (default; Supervisor + four domain experts)**
+
 ```mermaid
 flowchart LR
-    Q[Question] --> H["① Hypothesis Agent<br/>2-3 competing hypotheses"]
-    H --> R["② Evidence Retrieval Agent<br/>autonomous kb_search calls<br/>(FAISS + query rewriting)"]
-    R --> C["③ Evidence Audit Agent<br/>supported / refuted / uncertain<br/>insufficient evidence → send back to ②"]
-    C -->|ready| P["④ Report Writer Agent<br/>[KB###] citations + threshold tool"]
-    C -.send back.-> R
-    K[(Knowledge Base<br/>corpus.jsonl<br/>FAISS index)] -.-> R
-    T[Trajectory JSONL] -.logs every step.-> R & C & P
+    Q[Question / image] --> H["Hypothesis Agent<br/>2-3 competing hypotheses"]
+    H --> S{{"Supervisor<br/>routes & re-plans"}}
+    S --> P["① Physical Dynamics Agent<br/>tide / current / front / retention"]
+    S --> E["② Ecological State Agent<br/>species / assembly / algal-bacteria<br/>+ image evidence"]
+    S --> C["③ Causal Reasoning Agent<br/>cause→effect edges / confounders"]
+    P --> S
+    E --> S
+    C --> S
+    S --> A["④ Evidence Audit Agent<br/>per-hypothesis verdicts<br/>cross-agent consistency"]
+    A -->|insufficient| S
+    A -->|ready| R["Report Writer<br/>[KB###] citations"]
+    K[(FAISS KB<br/>40 entries)] -.-> P & E & C
+    V[[YOLO / OpenCV<br/>visual evidence]] -.-> E
+    T[Trajectory JSONL] -.-> S & P & E & C & A & R
 ```
+
+**Pipeline mode (legacy, kept for the A/B baseline)**: `hypothesize → retrieve → critique → report`, with the critic's send-back as a conditional edge. Toggle it in the Streamlit sidebar.
 
 The same knowledge-base tools are also exposed through an **MCP server** (`mcp/`), so Claude Code or any MCP client can call them — write the tools once, use them everywhere. To connect, merge the repo-root `.mcp.json` into your own project (Windows users: change `command` from `python` to `py`).
 
 The Streamlit UI also has a **"Generate report figure"** button: after a run, an LLM drafts an SVG diagram of the report, which is rendered only after passing a **tag/attribute allowlist sanitizer** (scripts, event handlers and external references are rejected) — model output never touches the page raw. Unit tests live in `tests/`.
+
+**Visual evidence (multimodal branch)**: upload a microscopy / remote-sensing image in the UI. `redtide/vision.py` runs a YOLO detector if `models/algae_yolo11n.pt` exists (a teaching detector trained on synthetic microscopy-like images by `scripts/06_train_algae_yolo.py`), otherwise falls back to OpenCV blob counting. The structured observation (count, density, coverage, quality, uncertainty) enters the shared state; the ecological agent must use it and the audit agent checks cross-modal consistency.
 
 ## When to use this instead of ChatGPT or Claude Code
 
@@ -52,7 +67,10 @@ private knowledge, citable answers and a measurable pipeline together.
 # 1. Dependencies (Python 3.10+, 3.12 recommended)
 python -m pip install -r requirements.txt
 
-# 2. Configure: copy .env.example to .env and fill in ZHIPUAI_API_KEY
+# 2. Configure: copy .env.example to .env and fill in a key
+#    ZHIPUAI_API_KEY=...        (Zhipu open platform)
+#    DEEPSEEK_API_KEY=...       (DeepSeek official API; OpenAI-compatible, tool calling)
+#    ANTHROPIC_AUTH_TOKEN=...   (any Anthropic-compatible gateway)
 #    No key? It still runs in offline mock mode (pipeline validation only)
 cp .env.example .env
 
@@ -65,8 +83,13 @@ python -m unittest discover tests -v   # SVG sanitizer unit tests
 
 # 4. One-shot reasoning (report + trajectory saved to disk)
 python scripts/05_run_once.py "Why do red tides often follow heavy rain?"
+python scripts/07_multi_agent_demo.py "为什么暴雨后一周内容易发生赤潮？"
+python scripts/07_multi_agent_demo.py "这张显微图里藻细胞密度是否超阈？" --image path\to\image.jpg
 
-# 5. Demo UI
+# 5. (optional) train the teaching YOLO detector on synthetic images
+python scripts/06_train_algae_yolo.py      # writes models/algae_yolo11n.pt
+
+# 6. Demo UI
 streamlit run app/streamlit_app.py
 ```
 
@@ -85,6 +108,12 @@ Each task gets a score, a pass flag, a failure category and a trajectory file, p
 > In mock mode reports are templated, so pass rates are meaningless. Run both configs with a real GLM key to get your before/after numbers.
 
 ## Results (first full run, GLM-5.3-Flash)
+
+> Scope note: these numbers were measured on the **legacy pipeline** (`graph.py`).
+> Multi-agent mode (`multi_agent.py`) uses the same KB, tools and report format;
+> a full 30-task evaluation of the multi-agent graph is future work. The
+> multi-agent path is covered by unit tests (all four experts run, audit
+> send-back fires) and by the Streamlit/CLI demos.
 
 | config | pass | rate | notes |
 |---|---|---|---|
@@ -108,25 +137,29 @@ Full per-task report: [assets/eval-report.md](assets/eval-report.md).
 ## Directory
 
 ```
-redtide/            core package: config / llm / embeddings / kb / tools / agents / graph / trace
-scripts/            five teaching scripts (API → agent loop → RAG → MCP → one-shot run)
+redtide/            core package: config / llm / embeddings / kb / tools / agents / graph /
+                    multi_agent / vision / trace / svg_art
+scripts/            teaching scripts (API → agent loop → RAG → MCP → one-shot → YOLO → multi-agent)
 mcp/                MCP server (stdio) exposing the same knowledge-base tools
-app/                Streamlit demo UI
+app/                Streamlit demo UI (multi-agent mode + image upload)
 eval/               task set (30) / judge / failure attribution / runner / report
 knowledge/          corpus.jsonl + auto-built FAISS index
+models/             algae_yolo11n.pt (teaching detector, built by script 06)
+data/               synthetic training images (generated, git-ignored)
 traces/             one JSONL trajectory per run
 LEARNING.md         a five-day path to understanding every line of this repo
-tests/              unit tests for the SVG sanitizer
+tests/              unit tests: SVG sanitizer / eval citations / multi-agent / vision
 ```
 
 ## Tech Highlights
 
 | Feature | Implementation |
 |---|---|
-| Runnable, demonstrable end-to-end demo | Streamlit UI + one-command scripts |
-| Agent orchestration (Supervisor + send-back) | LangGraph conditional edges |
+| Multi-agent orchestration (Supervisor + 4 experts + send-back) | LangGraph `StateGraph`, `multi_agent.py` |
+| Agent orchestration (legacy pipeline + send-back) | LangGraph conditional edges, `graph.py` |
 | Tool Use / MCP | autonomous function-calling loop + self-built MCP server |
 | Memory / RAG | FAISS vector retrieval + embedding cache |
+| Multimodal evidence | YOLO detector + OpenCV fallback → structured image observation |
 | Evaluation / trajectory analysis / failure attribution | eval/ loop + full trajectories in traces/ |
 | Reusable tool components | the three knowledge-base tools mount into any MCP client |
 

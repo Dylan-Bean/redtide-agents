@@ -6,6 +6,7 @@ UI labels are English; the example questions stay Chinese because the built-in
 corpus and retrieval model are Chinese-optimized.
 """
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -14,6 +15,7 @@ import streamlit as st
 
 from redtide import config as cfg
 from redtide import llm
+from redtide import vision
 from redtide.kb import KnowledgeBase
 from redtide.svg_art import SVGGenerationError, generate_report_svg
 
@@ -44,6 +46,10 @@ with st.sidebar:
     st.json(get_kb().stats(), expanded=False)
 
     st.header("Optimization switches (for A/B evaluation)")
+    multi_agent_mode = st.toggle(
+        "Multi-agent mode (Supervisor + 4 experts)", value=True,
+        help="Supervisor routes to 动力分析 / 生态识别 / 因果推理 / 证据审计; "
+             "off = the legacy fixed pipeline (hypothesis → retrieval → audit → report)")
     cfg.RETRIEVAL.query_rewrite = st.toggle(
         "① Query rewriting before retrieval", value=cfg.RETRIEVAL.query_rewrite,
         help="Let an LLM rewrite the question into several domain queries first")
@@ -66,15 +72,44 @@ for i, ex in enumerate(EXAMPLES):
         st.session_state["question"] = ex
         st.rerun()
 
+# ---------------- Optional visual evidence (multimodal branch) ----------------
+uploaded = st.file_uploader("Optional microscopy / remote-sensing image (visual evidence)",
+                            type=["jpg", "jpeg", "png"], key="image_upload")
+image_obs = []
+image_path = None
+if uploaded:
+    suffix = Path(uploaded.name).suffix or ".jpg"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as fh:
+        fh.write(uploaded.getbuffer())
+        image_path = Path(fh.name)
+    try:
+        obs = vision.analyze_image(image_path)
+        image_obs = [obs]
+        left, right = st.columns([1, 1])
+        with left:
+            st.image(vision.annotate(image_path, obs), caption="Detected targets", use_container_width=True)
+        with right:
+            st.json({k: obs[k] for k in ("method", "count", "density_per_100k_px",
+                                         "coverage", "uncertainty", "summary")},
+                    expanded=False)
+    except Exception as exc:
+        st.warning(f"Image analysis failed: {type(exc).__name__}: {exc}")
+
 if st.button("Run reasoning", type="primary"):
     if not question.strip():
         st.warning("Please enter a question")
     else:
         from redtide.graph import run as run_graph
+        from redtide import multi_agent
         with st.status("Reasoning in progress…", expanded=True) as status:
-            st.write("① Generating competing hypotheses…")
-            result = run_graph(question, get_kb(), tag="ui")
-            st.write("② Retrieving evidence → ③ auditing (verdict / send-back) → ④ writing the report ✓")
+            if multi_agent_mode:
+                st.write("Supervisor → 动力分析 → 生态识别 → 因果推理 → 证据审计 → 报告…")
+                result = multi_agent.run(question, get_kb(), tag="multi",
+                                         image_observations=image_obs)
+            else:
+                st.write("① Generating competing hypotheses…")
+                result = run_graph(question, get_kb(), tag="ui")
+                st.write("② Retrieving evidence → ③ auditing (verdict / send-back) → ④ writing the report ✓")
             status.update(label="Reasoning complete", state="complete", expanded=False)
 
         state = result["state"]
@@ -99,6 +134,22 @@ if last_result := st.session_state.get("last_result"):
     m1.metric("Evidence", f"{len(state.get('evidence', []))} docs")
     m2.metric("Rounds", state.get("round", 1))
     m3.metric("tokens", last_result["total_tokens"])
+
+    notes = state.get("agent_notes") or {}
+    if notes:
+        st.subheader("Multi-agent trace")
+        labels = {"physical": "① 动力分析", "ecological": "② 生态识别",
+                  "causal": "③ 因果推理", "audit": "④ 证据审计"}
+        for role, note in notes.items():
+            with st.expander(f"{labels.get(role, role)} · confidence={note.get('confidence', '—')}",
+                             expanded=(role in ("causal", "audit"))):
+                st.write(note.get("summary", ""))
+                if note.get("citations"):
+                    st.caption("citations: " + ", ".join(note["citations"]))
+                if note.get("edges"):
+                    st.json(note["edges"], expanded=False)
+                if note.get("per_hypothesis"):
+                    st.json(note["per_hypothesis"], expanded=False)
 
     st.subheader("Report figure (SVG)")
     st.caption("Generated on demand by the configured LLM as SVG markup and rendered after "

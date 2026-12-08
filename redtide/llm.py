@@ -1,7 +1,8 @@
-"""Unified LLM client: three backends behind one interface.
+"""Unified LLM client: four backends behind one interface.
 
   zhipu             the official Zhipu SDK (chat.completions, OpenAI-style
                     function calling)
+  deepseek          DeepSeek official API (OpenAI-compatible, function calling)
   anthropic_compat  any Anthropic-compatible gateway (Zhipu Coding Plan,
                     self-hosted proxies)
   mock              a deterministic offline fake model for tests and demos
@@ -25,6 +26,8 @@ from .config import LLM
 # set LLM_MODEL in .env to a working id (e.g. glm-4-flash, the free stable tier)
 ZHIPU_DEFAULT_MODEL = "glm-5.3-flash"
 ANTHROPIC_DEFAULT_MODEL = "glm-5.3-flash"
+DEEPSEEK_DEFAULT_MODEL = "deepseek-chat"
+DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 # Note: the Anthropic-compatible gateway path never sends the thinking field
 # (gateway implementations differ). If reasoning starves the answer there,
 # just raise LLM_MAX_TOKENS.
@@ -145,6 +148,61 @@ def _chat_zhipu(messages, tools, cfg: LLM, temperature, max_tokens) -> LLMRespon
                        prompt_tokens=resp.usage.prompt_tokens,
                        completion_tokens=resp.usage.completion_tokens,
                        provider="zhipu")
+
+
+def _to_openai_messages(messages):
+    """OpenAI wire format (DeepSeek): tool messages must carry tool_call_id."""
+    out = []
+    for m in messages:
+        if m["role"] == "assistant" and m.get("tool_calls"):
+            out.append({
+                "role": "assistant",
+                "content": m.get("content") or "",
+                "tool_calls": [{
+                    "id": tc["id"], "type": "function",
+                    "function": {"name": tc["name"],
+                                 "arguments": json.dumps(tc["arguments"], ensure_ascii=False)},
+                } for tc in m["tool_calls"]],
+            })
+        elif m["role"] == "tool":
+            out.append({"role": "tool", "content": m.get("content") or "",
+                        "tool_call_id": m.get("tool_call_id", ""),
+                        "name": m.get("name", "")})
+        else:
+            out.append({"role": m["role"], "content": m.get("content") or ""})
+    return out
+
+
+def _chat_deepseek(messages, tools, cfg: LLM, temperature, max_tokens) -> LLMResponse:
+    """DeepSeek official API (OpenAI-compatible; supports function calling)."""
+    key = os.environ.get("DEEPSEEK_API_KEY", "")
+    if not key:
+        raise RuntimeError("DEEPSEEK_API_KEY is not set")
+    payload = {
+        "model": cfg.model or DEEPSEEK_DEFAULT_MODEL,
+        "messages": _to_openai_messages(messages),
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
+    with httpx.Client(timeout=180) as cli:
+        r = cli.post(DEEPSEEK_BASE_URL.rstrip("/") + "/chat/completions",
+                     headers={"Authorization": f"Bearer {key}",
+                              "Content-Type": "application/json"},
+                     json=payload)
+        r.raise_for_status()
+        data = r.json()
+    msg = data["choices"][0]["message"]
+    tcs = [ToolCall(id=tc["id"], name=tc["function"]["name"],
+                    arguments=json.loads(tc["function"].get("arguments") or "{}"))
+           for tc in (msg.get("tool_calls") or [])]
+    usage = data.get("usage", {})
+    return LLMResponse(content=msg.get("content") or "", tool_calls=tcs,
+                       prompt_tokens=usage.get("prompt_tokens", 0),
+                       completion_tokens=usage.get("completion_tokens", 0),
+                       provider="deepseek")
 
 
 def _chat_anthropic_compat(messages, tools, cfg: LLM, temperature, max_tokens) -> LLMResponse:
@@ -271,6 +329,8 @@ def _chat_mock(messages, tools, cfg: LLM, temperature, max_tokens) -> LLMRespons
 def detect_provider() -> str:
     if LLM.provider:
         return LLM.provider
+    if os.environ.get("DEEPSEEK_API_KEY"):
+        return "deepseek"
     if os.environ.get("ZHIPUAI_API_KEY"):
         return "zhipu"
     if os.environ.get("ANTHROPIC_AUTH_TOKEN"):
@@ -286,6 +346,7 @@ def chat(messages, tools=None, temperature=None, max_tokens=None,
     """
     provider = detect_provider()
     fn = {"zhipu": _chat_zhipu,
+          "deepseek": _chat_deepseek,
           "anthropic_compat": _chat_anthropic_compat,
           "mock": _chat_mock}[provider]
     cfg = replace(LLM, model=model or LLM.model) if model else LLM

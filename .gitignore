@@ -19,3 +19,10 @@ Thumbs.db
 # 编辑器 / 本地工具配置
 .vscode/
 .claude/
+
+# 训练数据与运行产物（可重建）
+data/
+runs/
+
+docs_plan_*.txt
+weights/

@@ -115,3 +115,22 @@ py eval/report.py eval/output/baseline/results.jsonl eval/output/optimized/resul
 1. Why should evaluation use low temperature?
 2. What is the difference between `evidence_underused` and `retrieval_miss`, and how do you fix each?
 3. If optimized scores worse than baseline, how do you explain and debug it?
+
+---
+
+## Day 6 — Multi-agent & multimodal (the extension)
+
+**Run**: `py scripts/07_multi_agent_demo.py "为什么暴雨后一周内容易发生赤潮？" --image data/algae_synth/images/val/val_000.jpg`
+
+| Concept | Where to see it |
+|---|---|
+| Supervisor + four domain experts (physical / ecological / causal / audit) | `redtide/multi_agent.py` |
+| Send-back as a conditional edge, max 2 rounds | `multi_agent.py::supervisor` / `audit` |
+| How the image becomes evidence (YOLO or OpenCV blob fallback) | `redtide/vision.py` |
+| Teaching detector training on synthetic images | `scripts/06_train_algae_yolo.py` |
+| Cross-modal consistency check | `multi_agent.py::audit` prompt + `image_observations` |
+
+**Self-check**:
+1. Why does the supervisor keep a rule-based fallback even when an LLM is configured?
+2. What stops the audit → expert → audit loop from running forever?
+3. Why report density per 100k pixels instead of cells/L when no scale metadata exists?
