@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,6 +29,7 @@ QUERIES = Path(__file__).parent / "retrieval_queries.jsonl"
 
 def evaluate(kb: KnowledgeBase, queries: list[dict], mode: str, top_k: int) -> dict:
     per_query = []
+    started = time.perf_counter()
     for item in queries:
         gold = set(item["gold"])
         results = kb.search(item["query"], top_k=top_k, mode=mode)
@@ -51,6 +53,7 @@ def evaluate(kb: KnowledgeBase, queries: list[dict], mode: str, top_k: int) -> d
 
     return {
         "mode": mode,
+        "elapsed_s": round(time.perf_counter() - started, 4),
         "top_k": top_k,
         "overall": metrics(per_query),
         "by_group": {g: metrics([q for q in per_query if q["group"] == g])
@@ -68,13 +71,14 @@ def main():
     queries = [json.loads(line) for line in QUERIES.read_text(encoding="utf-8").splitlines()
                if line.strip()]
     kb = KnowledgeBase(provider=RETRIEVAL.embedding_provider)
-    kb.ensure()
+    # Each mode warms only its own path; BM25 does not download embeddings.
 
     outdir = Path(__file__).parent / "output" / "retrieval"
     outdir.mkdir(parents=True, exist_ok=True)
 
     rows = []
     for mode in [m.strip() for m in args.modes.split(",") if m.strip()]:
+        kb.search("预热", top_k=1, mode=mode)
         result = evaluate(kb, queries, mode, args.top_k)
         rows.append(result)
         o = result["overall"]
@@ -85,7 +89,7 @@ def main():
             print(f"           {group:10s} n={g['n']:2d}  R@1={g['recall_at_1']:.1%}  "
                   f"R@3={g['recall_at_3']:.1%}  MRR={g['mrr']:.3f}")
 
-    payload = {"queries": len(queries), "top_k": args.top_k, "results": rows}
+    payload = {"embedding_provider": RETRIEVAL.embedding_provider, "queries": len(queries), "top_k": args.top_k, "results": rows}
     (outdir / "retrieval_summary.json").write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"written: {outdir / 'retrieval_summary.json'}")

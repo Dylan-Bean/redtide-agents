@@ -70,14 +70,19 @@ def prepare_evidence(task: dict) -> tuple[list, list]:
     return images, series
 
 
-def run_one(task: dict, kb, cases: CaseBase, tag: str) -> dict:
+def run_one(task: dict, kb, cases: CaseBase, tag: str, audit_enabled=True, architecture="multi") -> dict:
     started = time.time()
     images, series = prepare_evidence(task)
     trace = Trace(task["question"], tag=f"{tag}-{task['id']}")
     try:
-        res = multi_agent.run(task["question"], kb, trace=trace, tag=f"{tag}-{task['id']}",
-                              image_observations=images, timeseries_observations=series,
-                              cases=cases)
+        if architecture == "single":
+            from redtide.single_agent import run as run_single
+            res = run_single(task["question"], kb, trace=trace, cases=cases,
+                             image_observations=images, timeseries_observations=series)
+        else:
+            res = multi_agent.run(task["question"], kb, trace=trace, tag=f"{tag}-{task['id']}",
+                                  image_observations=images, timeseries_observations=series,
+                                  cases=cases, audit_enabled=audit_enabled)
         state = res["state"]
         report = state.get("report", "")
         error = state.get("error", "")
@@ -97,6 +102,11 @@ def run_one(task: dict, kb, cases: CaseBase, tag: str) -> dict:
         "tools_used": judged["tools_used"], "n_citations": judged["n_citations"],
         "failure_category": attr["category"],
         "rounds": state.get("round", 0),
+        "audit_status": state.get("audit_status", "unknown"),
+        "citation_check": state.get("citation_check", {}),
+        "provenance_ok": state.get("citation_check", {}).get("provenance_ok", False),
+        "prompt_tokens": sum(e.get("prompt_tokens", 0) for e in trace.events if e["action"] == "llm_response"),
+        "completion_tokens": sum(e.get("completion_tokens", 0) for e in trace.events if e["action"] == "llm_response"),
         "n_evidence": len(state.get("evidence", [])),
         "n_cases": len(state.get("cases", [])),
         "tokens": trace.total_tokens,
@@ -130,6 +140,8 @@ def main():
     ap.add_argument("--tag", default="")
     ap.add_argument("--ids", default="", help="comma-separated task ids to run (e.g. T13,RC05)")
     ap.add_argument("--no-return", action="store_true", help="disable audit send-back")
+    ap.add_argument("--no-audit", action="store_true", help="skip audit node entirely")
+    ap.add_argument("--architecture", choices=["single", "multi"], default="multi")
     args = ap.parse_args()
 
     cfg.ORCHESTRATOR.critic_allow_return = not args.no_return
@@ -171,7 +183,7 @@ def main():
     t0 = time.time()
 
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-        futures = {pool.submit(run_one, task, kb, cases, tag): task for task in tasks}
+        futures = {pool.submit(run_one, task, kb, cases, tag, not args.no_audit, args.architecture): task for task in tasks}
         for future in as_completed(futures):
             task = futures[future]
             try:
@@ -193,6 +205,10 @@ def main():
 
     summary = summarize(rows)
     summary["config"] = run_config(suites, args.workers)
+    summary["config"].update(architecture=args.architecture, audit_enabled=not args.no_audit and args.architecture == "multi",
+                             mock=multi_agent.llm.detect_provider() == "mock")
+    summary["overall"]["provenance_pass_rate"] = round(sum(bool(r.get("provenance_ok")) for r in rows) / max(1, len(rows)), 3)
+    summary["overall"]["strict_pass_rate"] = round(sum(bool(r["passed"] and r.get("provenance_ok") and r.get("audit_status") not in ("error", "insufficient")) for r in rows) / max(1, len(rows)), 3)
     (outdir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2),
                                          encoding="utf-8")
     write_report(summary, outdir)

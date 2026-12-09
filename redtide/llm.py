@@ -341,7 +341,7 @@ def _chat_mock(messages, tools, cfg: LLM, temperature, max_tokens) -> LLMRespons
     if tag in ("证据审计", "审计批判"):
         # 默认一轮即通过；REDTIDE_MOCK_CRITIC_RETURN=1 时强制打回一次（测打回链路）
         send_back = os.getenv("REDTIDE_MOCK_CRITIC_RETURN") == "1" and \
-            not any("第二轮" in (m.get("content") or "") for m in messages if m["role"] == "user")
+            not any("第2轮" in (m.get("content") or "") or "第二轮" in (m.get("content") or "") for m in messages if m["role"] == "user")
         verdict = {"per_hypothesis": [
             {"id": "H1", "verdict": "uncertain" if send_back else "supported",
              "reason": "教学 mock 判定"},
@@ -357,7 +357,6 @@ def _chat_mock(messages, tools, cfg: LLM, temperature, max_tokens) -> LLMRespons
         text_all = " ".join((m.get("content") or "") for m in messages)
         doc_ids = list(dict.fromkeys(re.findall(r"\[KB\d+\]", text_all)))
         cites = "".join(doc_ids[:6])
-        cites = "".join(f"[{i}]" for i in dict.fromkeys(doc_ids)) or "[KB001]"
         return LLMResponse(
             content=f"## 推演报告（mock）\n\n**问题**：{question}\n\n"
                     f"**结论**：营养盐与水文条件的共同作用为主因（mock 示例结论，仅用于流程演示）。\n\n"

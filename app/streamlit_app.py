@@ -8,6 +8,7 @@ multimodal evidence. Sample evidence can be loaded with one button, so the
 multimodal branch can be tried without uploading a file.
 """
 import csv
+import json
 import sys
 import tempfile
 import uuid
@@ -74,13 +75,15 @@ with st.sidebar:
     provider = llm.detect_provider()
     st.markdown(f"- LLM backend: `{provider}`"
                 + (" (no key configured — offline mock mode)" if provider == "mock" else ""))
-    st.json(get_kb().stats(), expanded=False)
+    if provider == "mock":
+        st.info("Mock mode illustrates routing only; it does not measure LLM quality.")
 
     st.header("Retrieval")
     cfg.RETRIEVAL.mode = st.selectbox(
         "Mode", ["hybrid", "vector", "bm25"],
         index=["hybrid", "vector", "bm25"].index(cfg.RETRIEVAL.mode),
         help="hybrid = dense embeddings + BM25 fused with RRF")
+    st.json(get_kb().stats(), expanded=False)
     cfg.RETRIEVAL.top_k = st.slider("top_k", 2, 8, cfg.RETRIEVAL.top_k)
     cfg.ORCHESTRATOR.critic_allow_return = st.toggle(
         "Allow audit agent to send work back", value=cfg.ORCHESTRATOR.critic_allow_return,
@@ -227,6 +230,11 @@ if last_result := st.session_state.get("last_result"):
     if state.get("error"):
         st.error(f"Run failed: {state['error']}")
     st.markdown(state.get("report") or "(no report output)")
+    st.caption(f"Audit status: {state.get('audit_status', 'unknown')}")
+    if state.get("citation_check"):
+        with st.expander("Evidence provenance & claim review candidates", expanded=True):
+            st.json(state["citation_check"])
+            st.caption("ID provenance and lexical triage only; semantic entailment is not certified.")
 
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("KB evidence", f"{len(state.get('evidence', []))} docs")
@@ -278,5 +286,5 @@ if last_result := st.session_state.get("last_result"):
             st.markdown(f"`{icon} {e['agent']} · {e['action']}`  \n"
                         f"```\n{str(brief)[:400]}\n```")
     st.download_button("Download trajectory JSONL",
-                       data="\n".join(str(e) for e in last_result["trace_events"]),
+                       data="\n".join(json.dumps(e, ensure_ascii=False) for e in last_result["trace_events"]),
                        file_name=f"{last_result['trace_id']}.jsonl", mime="application/jsonl")

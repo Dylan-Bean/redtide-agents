@@ -65,6 +65,12 @@ class KnowledgeBase:
 
     def ensure(self):
         """Load the index if it exists and matches; rebuild otherwise."""
+        if RETRIEVAL.mode.lower() == "bm25":
+            self._ensure_bm25()
+            return
+        self._ensure_dense()
+
+    def _ensure_dense(self):
         meta = self._meta_ok()
         if meta and INDEX_FILE.exists():
             data = np.load(INDEX_FILE)
@@ -97,7 +103,7 @@ class KnowledgeBase:
     @property
     def matrix(self):
         if getattr(self, "_matrix", None) is None:
-            self.ensure()
+            self._ensure_dense()
         return self._matrix
 
     # ---- search ----
@@ -126,7 +132,11 @@ class KnowledgeBase:
         """Return the top-k entries under the configured retrieval mode."""
         mode = (mode or RETRIEVAL.mode or "hybrid").lower()
         n = min(len(self.entries), max(top_k * 4, top_k))
-        vec_ids, vec_scores = self._vector_ranking(query, n)
+        if mode not in ("vector", "dense", "bm25", "hybrid"):
+            raise ValueError(f"unknown retrieval mode: {mode}")
+        if not self.entries or top_k <= 0:
+            return []
+        vec_ids, vec_scores = ([], []) if mode == "bm25" else self._vector_ranking(query, n)
         vec_score = {i: s for i, s in zip(vec_ids, vec_scores)}
 
         if mode == "vector" or mode == "dense":

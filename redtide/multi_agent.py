@@ -38,6 +38,7 @@ from .config import ORCHESTRATOR
 from .loop import run_tool_loop
 from .parsing import clip, extract_json, normalize_hypotheses
 from .tools import make_executor, tools_for_role
+from .citation import check_report
 
 EXPERTS = ("physical", "ecological", "causal")
 EXPERT_CN = {"physical": "动力分析", "ecological": "生态识别",
@@ -130,6 +131,8 @@ class MAState(TypedDict, total=False):
     critiques: dict
     round: int
     ready: bool
+    audit_status: str
+    citation_check: dict
     missing_evidence: list[str]
     revisit: str
     next_agent: str
@@ -262,7 +265,13 @@ def _ask_expert(role: str, state: MAState, kb, cases, trace):
 
 # ---------------------------------------------------------------- graph
 
-def build_graph(kb, trace, cases: CaseBase | None = None):
+def _log_llm(trace, role, response):
+    trace.log(role, "llm_response", prompt_tokens=response.prompt_tokens,
+              completion_tokens=response.completion_tokens, latency_s=response.latency_s,
+              provider=response.provider, n_tool_calls=len(response.tool_calls))
+
+
+def build_graph(kb, trace, cases: CaseBase | None = None, *, audit_enabled=True):
     case_base = cases or CaseBase()
 
     def hypothesize(state: MAState) -> dict:
@@ -274,6 +283,7 @@ def build_graph(kb, trace, cases: CaseBase | None = None):
             resp = llm.chat([{"role": "system", "content": sys_p},
                              {"role": "user", "content": f"问题：{state['question']}"}],
                             max_tokens=4096)
+            _log_llm(trace, "hypothesize", resp)
             hyps = normalize_hypotheses(extract_json(resp.content))
             if not hyps:
                 raise ValueError("empty")
@@ -316,10 +326,10 @@ def build_graph(kb, trace, cases: CaseBase | None = None):
 
         if next_agents:
             next_agent = "fanout"
-        elif "audit" not in notes:
+        elif not audit_enabled:
+            next_agent = "report"
+        elif "audit" not in notes or state.get("audit_status") == "retry":
             next_agent = "audit"
-        elif not state.get("ready") and round_no <= 2:
-            next_agent = "audit"                            # re-audit after send-back
         else:
             next_agent = "report"
 
@@ -361,26 +371,33 @@ def build_graph(kb, trace, cases: CaseBase | None = None):
                     f"时序观测：{json.dumps(series, ensure_ascii=False)[:OBSERVATION_CHARS]}\n"
                     f"真实事件：{json.dumps([c.get('id') for c in state.get('cases', [])], ensure_ascii=False)}"},
             ])
+            _log_llm(trace, "audit", resp)
             data = extract_json(resp.content)
-            if not isinstance(data, dict):
-                raise ValueError("audit output not object")
-        except Exception:
+            if not isinstance(data, dict) or type(data.get("ready")) is not bool:
+                raise ValueError("audit output missing boolean ready")
+            if not isinstance(data.get("missing_evidence"), list):
+                raise ValueError("audit missing_evidence must be a list")
+            failed = False
+        except Exception as exc:
+            trace.log("audit", "error", error=type(exc).__name__)
             data = {"per_hypothesis": [], "consistency_issues": [],
-                    "ready": True, "missing_evidence": [], "send_to": ""}
+                    "ready": False, "missing_evidence": ["审计失败，无法确认结论"],
+                    "send_to": ""}
+            failed = True
 
         send_to = data.get("send_to", "") if data.get("send_to") in EXPERTS else ""
-        can_return = (ORCHESTRATOR.critic_allow_return
-                      and state.get("round", 1) < 2 and bool(send_to))
-        ready = bool(data.get("ready")) if can_return else True
-        if ready:
+        ready = data["ready"] and not data["missing_evidence"] and not failed
+        retry = (not ready and not failed and ORCHESTRATOR.critic_allow_return
+                 and state.get("round", 1) < 2 and bool(send_to))
+        status = "error" if failed else "passed" if ready else "retry" if retry else "insufficient"
+        if not retry:
             send_to = ""
-        trace.log("audit", "output", ready=ready, send_to=send_to,
+        trace.log("audit", "output", ready=ready, status=status, send_to=send_to,
                   missing=data.get("missing_evidence", []))
-        return {"critiques": data, "ready": ready,
-                "round": state.get("round", 1) + (0 if ready else 1),
+        return {"critiques": data, "ready": ready, "audit_status": status,
+                "round": state.get("round", 1) + int(retry),
                 "missing_evidence": data.get("missing_evidence", []),
-                "revisit": send_to,
-                "agent_notes": {"audit": data}}
+                "revisit": send_to, "agent_notes": {"audit": data}}
 
     def report(state: MAState) -> dict:
         notes = state.get("agent_notes", {})
@@ -393,8 +410,8 @@ def build_graph(kb, trace, cases: CaseBase | None = None):
                 if fact not in facts:
                     facts.append(fact)
         facts_view = "\n".join(
-            f"- {f['tool']}: {json.dumps(f['result'], ensure_ascii=False)}"
-            for f in facts) or "（无）"
+            f"- [TOOL{i}] {f['tool']}: {json.dumps(f['result'], ensure_ascii=False)}"
+            for i, f in enumerate(facts, 1)) or "（无）"
         evidence_view = "\n".join(
             f"[{e['doc']['id']}] {e['doc'].get('title', '')}："
             f"{clip(e['doc'].get('abstract', ''), 180)}"
@@ -413,8 +430,11 @@ def build_graph(kb, trace, cases: CaseBase | None = None):
                  "确定性工具结果（阈值、比值、响应级别）和观测字段（清晰度是否合格、"
                  "不确定度、峰值、趋势）必须原样引用，写出具体数值，不得改写或另作估计；"
                  "时序中只有 columns 列出的指标是实测值，未测定的类群只能说明无法判断。"
+                 "确定性工具结果引用 [TOOL1] 等实际编号。每条实质性结论单独成句并带引用。"
                  "引用一律写成方括号形式 [KB001][KB019]，不得用括号列编号。")
+        audit_status = state.get("audit_status", "disabled")
         user = (f"问题：{state['question']}\n"
+                f"审计状态：{audit_status}；非 passed 时只能提供暂定结论及数据缺口。\n"
                 f"专家结论：\n{view}\n"
                 f"确定性工具结果：\n{facts_view}\n"
                 f"知识库证据：\n{evidence_view}\n"
@@ -426,12 +446,18 @@ def build_graph(kb, trace, cases: CaseBase | None = None):
         try:
             resp = llm.chat([{"role": "system", "content": sys_p},
                              {"role": "user", "content": user}], max_tokens=4096)
+            _log_llm(trace, "report", resp)
             content = resp.content or ""
         except Exception as exc:
-            content = f"（报告生成失败：{type(exc).__name__}: {exc}）"
+            trace.log("report", "error", error=type(exc).__name__)
+            return {"report": "", "error": "report generation failed", "audit_status": audit_status}
         content = _normalize_citations(content)
+        checks = check_report(content, state, facts=facts)
+        if audit_status != "passed" or not checks["provenance_ok"]:
+            content = "⚠ 暂定报告：审计未通过/未启用，或引用来源核验未通过。不可视作已验证结论。\n\n" + content
+        trace.log("report", "citation_check", **checks)
         trace.log("report", "output", length=len(content))
-        return {"report": content}
+        return {"report": content, "audit_status": audit_status, "citation_check": checks}
 
     def _route(state: MAState):
         agents = state.get("next_agents") or []
@@ -463,11 +489,11 @@ def build_graph(kb, trace, cases: CaseBase | None = None):
 
 def run(question: str, kb, trace=None, tag: str = "multi",
         image_observations=None, timeseries_observations=None,
-        cases: CaseBase | None = None) -> dict:
+        cases: CaseBase | None = None, *, audit_enabled=True) -> dict:
     from .trace import Trace
     trace = trace or Trace(question, tag=tag)
     case_base = cases or CaseBase()
-    app = build_graph(kb, trace, case_base)
+    app = build_graph(kb, trace, case_base, audit_enabled=audit_enabled)
     final = app.invoke({"question": question, "round": 1, "hypotheses": [],
                         "evidence": [], "cases": [], "agent_notes": {},
                         "image_observations": image_observations or [],

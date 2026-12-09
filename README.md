@@ -10,6 +10,12 @@ citation.
 
 **LangGraph · function calling · hybrid RAG · YOLO · real bulletins · evaluation & failure attribution**
 
+## Interview demo
+
+- [Demo walkthrough and reproducibility checklist](docs/portfolio_demo.md)
+- [Evaluation protocol and evidence status](docs/benchmark_protocol.md)
+- No LLM key required for the explicitly labelled mock/BM25 workflow. Mock scores are **not** real-model quality or latency claims.
+
 ## Architecture
 
 ```mermaid
@@ -32,8 +38,7 @@ flowchart TB
     J[Trajectory JSONL] -.-> S & P & E & C & A & R
 ```
 
-Routing is a deterministic policy, so the same question produces the same
-topology and the trajectory can be audited. The first evidence round runs
+The supervisor uses deterministic routing for a given graph state; LLM audit decisions can vary between runs. The trajectory records the actual route. The first evidence round runs
 `physical` and `ecological` **concurrently** as separate LangGraph tasks
 (`Send` fan-out with state reducers); `causal` then synthesises both; `audit`
 may send one named expert back for a second round (max two), after which the
@@ -104,7 +109,7 @@ this machine only, start it with `--server.address 127.0.0.1`.
      the columns the file actually measured and their values on the peak day;
      cited as `[TS1]`. A real weekly SCCOOS/CalHABMAP sample ships in `data/real/`.
 
-The report prompt requires the matching citation for every channel used, and
+The report prompt requires the matching citation for every channel used. Run-scoped citation provenance checks flag citations not retrieved or observed in that execution. Lexical review candidates are not semantic entailment. Failed/exhausted audit is explicitly marked provisional, and
 the audit agent checks cross-agent and cross-modal consistency instead of
 letting a single agent's narrative stand. Numbers that code computed — a
 threshold, a peak, an image-quality verdict — reach the report writer as facts
@@ -151,8 +156,7 @@ Failures are attributed to
 `tool_error / tool_not_called / no_report / citation_missing / case_missing /
 modality_ignored / retrieval_miss / evidence_underused` — attribute first, then
 fix code or prompts. Results are written to `eval/output/` and are
-**deliberately git-ignored**: the harness is the deliverable, not a frozen
-number.
+**deliberately git-ignored** to avoid publishing private inputs. Publish selected sanitized benchmark artifacts with commit/model/config metadata. See the [evaluation protocol](docs/benchmark_protocol.md).
 
 ## Directory
 
