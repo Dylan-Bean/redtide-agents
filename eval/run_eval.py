@@ -7,9 +7,10 @@ Examples (from the repo root):
 
 Outputs stay local under eval/output/<tag>/:
     results.jsonl   one record per task (scores, tools, tokens, latency, report)
-    summary.json    aggregate metrics
+    summary.json    aggregate metrics plus the config the batch ran under
     report.md       human-readable summary
 
+Several batches can be merged into one benchmark summary with eval/report.py.
 Nothing in eval/output is committed (see .gitignore).
 """
 from __future__ import annotations
@@ -34,9 +35,9 @@ from redtide.trace import Trace              # noqa: E402
 
 from attribute import attribute_task         # noqa: E402
 from judge import load_tasks, judge_task     # noqa: E402
+from summary import summarize, write_report  # noqa: E402
 
 TASKS_DIR = Path(__file__).parent / "tasks"
-DEFAULT_SUITES = ["core", "threshold", "multimodal", "timeseries", "real_cases"]
 VISION_LOCK = threading.Lock()
 
 
@@ -106,48 +107,18 @@ def run_one(task: dict, kb, cases: CaseBase, tag: str) -> dict:
     }
 
 
-def summarize(rows: list[dict]) -> dict:
-    def block(subset: list[dict]) -> dict:
-        n = len(subset)
-        return {
-            "tasks": n,
-            "passed": sum(r["passed"] for r in subset),
-            "pass_rate": round(sum(r["passed"] for r in subset) / n, 3) if n else 0.0,
-            "avg_score": round(sum(r["score"] for r in subset) / n, 3) if n else 0.0,
-            "avg_latency_s": round(sum(r["latency_s"] for r in subset) / n, 1) if n else 0.0,
-            "total_tokens": sum(r["tokens"] for r in subset),
-        }
-
-    by_suite = {}
-    for suite in sorted({r["suite"] for r in rows}):
-        by_suite[suite] = block([r for r in rows if r["suite"] == suite])
-    failures = {}
-    for r in rows:
-        if not r["passed"]:
-            failures[r["failure_category"]] = failures.get(r["failure_category"], 0) + 1
-    return {"overall": block(rows), "by_suite": by_suite, "failures": failures}
-
-
-def write_report(summary: dict, outdir: Path) -> None:
-    lines = ["# Evaluation summary", "",
-             f"- tasks: **{summary['overall']['tasks']}**",
-             f"- passed: **{summary['overall']['passed']}** "
-             f"({summary['overall']['pass_rate']:.1%})",
-             f"- avg score: {summary['overall']['avg_score']:.2f}",
-             f"- avg latency: {summary['overall']['avg_latency_s']} s/task",
-             f"- total tokens: {summary['overall']['total_tokens']:,}", "",
-             "## By suite", "", "| suite | tasks | passed | rate | avg score | avg latency (s) |",
-             "|---|---|---|---|---|---|"]
-    for suite, b in summary["by_suite"].items():
-        lines.append(f"| {suite} | {b['tasks']} | {b['passed']} | {b['pass_rate']:.1%} | "
-                     f"{b['avg_score']:.2f} | {b['avg_latency_s']} |")
-    lines += ["", "## Failure attribution", ""]
-    if summary["failures"]:
-        for cat, n in sorted(summary["failures"].items(), key=lambda kv: -kv[1]):
-            lines.append(f"- `{cat}`: {n}")
-    else:
-        lines.append("No failures.")
-    (outdir / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+def run_config(suites: list[str], workers: int) -> dict:
+    """The settings this batch ran under, stored next to its scores."""
+    return {
+        "provider": multi_agent.llm.detect_provider(),
+        "model": multi_agent.llm.resolve_model(),
+        "retrieval_mode": cfg.RETRIEVAL.mode,
+        "kb_top_k": cfg.RETRIEVAL.top_k,
+        "audit_send_back": bool(cfg.ORCHESTRATOR.critic_allow_return),
+        "workers": workers,
+        "suites": suites,
+        "started": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
 
 
 def main():
@@ -221,6 +192,7 @@ def main():
                       f"tokens={row['tokens']}", flush=True)
 
     summary = summarize(rows)
+    summary["config"] = run_config(suites, args.workers)
     (outdir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2),
                                          encoding="utf-8")
     write_report(summary, outdir)

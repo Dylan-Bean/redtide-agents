@@ -1,15 +1,17 @@
-"""Multi-agent orchestration: a supervisor and four domain experts.
+"""Multi-agent orchestration: six LLM agents coordinated by one supervisor.
 
-Topology (LangGraph StateGraph with dynamic fan-out via Send):
+Nodes: hypothesis, physical, ecological, causal, audit and report are LLM
+agents; the supervisor is a deterministic scheduler. All seven are nodes of
+one LangGraph StateGraph with dynamic fan-out via Send:
 
     START → hypothesis agent
           → supervisor ──┬─ Send(physical)   ┐
                          ├─ Send(ecological) ┴→ supervisor   (parallel round 1)
-                         ├─ Send(causal)     → supervisor   (round 2, sees both)
+                         ├─ Send(causal)     → supervisor   (step 2, sees both)
                          ├─ audit            → supervisor   (may send one expert back)
                          └─ report → END
 
-Differences from a fixed pipeline:
+How the graph is organised:
 - Each expert is an independent agent with its own role prompt, tool set and
   output schema, and runs in its own LangGraph task.
 - `physical` and `ecological` run in parallel; `causal` then synthesises both.
@@ -69,6 +71,39 @@ def _merge_notes(left: dict, right: dict) -> dict:
     return {**(left or {}), **(right or {})}
 
 
+# Tools whose numbers the report must quote as returned, never re-estimated.
+FACT_TOOLS = ("check_warning_threshold", "analyze_timeseries")
+# Characters of one observation block passed to a model.
+OBSERVATION_CHARS = 3000
+
+
+def _image_view(images: list[dict]) -> list[dict]:
+    """Observations reach models as JSON under a length cap. The per-detection
+    list is the long part, so only a sample travels — otherwise the fields at
+    the end (quality, uncertainty, summary) are the ones that get cut off."""
+    return [{**{k: v for k, v in obs.items() if k != "detections"},
+             "detections_sample": obs.get("detections", [])[:3]} for obs in images]
+
+
+def _tool_facts(messages: list[dict]) -> list[dict]:
+    """Deterministic tool results from one expert's tool loop, kept compact."""
+    facts = []
+    for msg in messages:
+        if msg.get("role") != "tool" or msg.get("name") not in FACT_TOOLS:
+            continue
+        try:
+            result = json.loads(msg["content"])
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if msg["name"] == "analyze_timeseries" and isinstance(result, dict):
+            result = {k: result[k] for k in ("value_column", "unit_hint", "n", "max",
+                                             "peak_day_values", "changepoint") if k in result}
+        fact = {"tool": msg["name"], "result": result}
+        if fact not in facts:
+            facts.append(fact)
+    return facts
+
+
 class MAState(TypedDict, total=False):
     question: str
     hypotheses: list[dict]
@@ -102,7 +137,8 @@ ROLE_PROMPTS = {
         "【生态识别智能体】你是海洋微生物生态专家。分析优势藻种、群落组装、藻菌互作、"
         "营养盐限制、赤潮相位（起始/维持/衰亡）。必须使用 kb_search 检索；若输入含图像观测，"
         "必须在结论中解读图像证据并标注 [IMG1]；若输入含时序观测，必须调用 analyze_timeseries "
-        "核对峰值/趋势后再下结论；若问题涉及具体细胞密度，必须调用 check_warning_threshold。"
+        "核对峰值/趋势后再下结论；时序结论只能引用观测 columns 中实际测定的指标与类群，"
+        "未测定的类群不得断言其贡献；若问题涉及具体细胞密度，必须调用 check_warning_threshold。"
         "只输出 JSON："
         '{"summary":"...","species":["..."],"phase":"...","image_interpretation":"...",'
         '"citations":["KB###"],"causal_claims":["..."],"confidence":0.0}'
@@ -158,10 +194,10 @@ def _ask_expert(role: str, state: MAState, kb, cases, trace):
         user.append("前序专家结论：" + json.dumps(prior_view, ensure_ascii=False))
     if image_obs:
         user.append("图像观测（多模态证据，引用为 [IMG1]）："
-                    + json.dumps(image_obs, ensure_ascii=False)[:1600])
+                    + json.dumps(_image_view(image_obs), ensure_ascii=False)[:OBSERVATION_CHARS])
     if series_obs:
-        user.append("时序观测（数值证据，引用为 [TS1]）："
-                    + json.dumps(series_obs, ensure_ascii=False)[:1600])
+        user.append("时序观测（数值证据，引用为 [TS1]；仅 columns 列出的指标为实测值）："
+                    + json.dumps(series_obs, ensure_ascii=False)[:OBSERVATION_CHARS])
         first = series_obs[0]
         user.append("如需自行核对时序，调用 analyze_timeseries：path="
                     f"{first.get('file', '')}, value_column={first.get('value_column', '')}")
@@ -192,6 +228,7 @@ def _ask_expert(role: str, state: MAState, kb, cases, trace):
         note = _fallback_note(role)
         note["raw"] = clip(content, 400)
     note["agent"] = role
+    note["tool_facts"] = _tool_facts(msgs)
 
     docs, hit_cases = [], []
     for item in collected:
@@ -305,8 +342,8 @@ def build_graph(kb, trace, cases: CaseBase | None = None):
                     f"（第{state.get('round', 1)}轮审计）问题：{state['question']}\n"
                     f"假设：{json.dumps(state.get('hypotheses', []), ensure_ascii=False)}\n"
                     f"专家结论：{json.dumps(view, ensure_ascii=False)}\n"
-                    f"图像观测：{json.dumps(image, ensure_ascii=False)[:800]}\n"
-                    f"时序观测：{json.dumps(series, ensure_ascii=False)[:800]}\n"
+                    f"图像观测：{json.dumps(_image_view(image), ensure_ascii=False)[:OBSERVATION_CHARS]}\n"
+                    f"时序观测：{json.dumps(series, ensure_ascii=False)[:OBSERVATION_CHARS]}\n"
                     f"真实事件：{json.dumps([c.get('id') for c in state.get('cases', [])], ensure_ascii=False)}"},
             ])
             data = extract_json(resp.content)
@@ -333,8 +370,16 @@ def build_graph(kb, trace, cases: CaseBase | None = None):
     def report(state: MAState) -> dict:
         notes = state.get("agent_notes", {})
         view = "\n".join(
-            f"[{EXPERT_CN.get(k, k)}] {json.dumps(v, ensure_ascii=False)[:800]}"
+            f"[{EXPERT_CN.get(k, k)}] {json.dumps(v, ensure_ascii=False)[:1600]}"
             for k, v in notes.items())
+        facts = []
+        for note in notes.values():
+            for fact in (note.get("tool_facts") or []):
+                if fact not in facts:
+                    facts.append(fact)
+        facts_view = "\n".join(
+            f"- {f['tool']}: {json.dumps(f['result'], ensure_ascii=False)}"
+            for f in facts) or "（无）"
         evidence_view = "\n".join(
             f"[{e['doc']['id']}] {e['doc'].get('title', '')}："
             f"{clip(e['doc'].get('abstract', ''), 180)}"
@@ -343,21 +388,25 @@ def build_graph(kb, trace, cases: CaseBase | None = None):
             f"[{c['id']}] {c.get('date', '')} {c.get('sea_area', '')} "
             f"{'、'.join(c.get('species', []))}：{clip(c.get('summary', ''), 180)}"
             for c in state.get("cases", [])) or "（无）"
-        image = state.get("image_observations", [])
+        image = _image_view(state.get("image_observations", []))
         series = state.get("timeseries_observations", [])
 
         sys_p = ("【报告撰写智能体】综合专家结论、审计意见与三类证据撰写推演报告。"
                  "结构：## 推演报告 / **结论** / **多智能体推理链** / **证据** / "
                  "**置信度与数据缺口**。知识库引用标注 [KB###]；真实事件标注 [CASE###]；"
-                 "图像证据标注 [IMG1]；时序证据标注 [TS1]。没有证据支持的断言不要写。")
+                 "图像证据标注 [IMG1]；时序证据标注 [TS1]。没有证据支持的断言不要写。"
+                 "确定性工具结果（阈值、比值、响应级别）和观测字段（清晰度是否合格、"
+                 "不确定度、峰值、趋势）必须原样引用，写出具体数值，不得改写或另作估计；"
+                 "时序中只有 columns 列出的指标是实测值，未测定的类群只能说明无法判断。")
         user = (f"问题：{state['question']}\n"
                 f"专家结论：\n{view}\n"
+                f"确定性工具结果：\n{facts_view}\n"
                 f"知识库证据：\n{evidence_view}\n"
                 f"真实事件：\n{case_view}\n")
         if image:
-            user += f"图像观测：{json.dumps(image, ensure_ascii=False)[:1200]}\n"
+            user += f"图像观测：{json.dumps(image, ensure_ascii=False)[:OBSERVATION_CHARS]}\n"
         if series:
-            user += f"时序观测：{json.dumps(series, ensure_ascii=False)[:1200]}\n"
+            user += f"时序观测：{json.dumps(series, ensure_ascii=False)[:OBSERVATION_CHARS]}\n"
         try:
             resp = llm.chat([{"role": "system", "content": sys_p},
                              {"role": "user", "content": user}], max_tokens=4096)

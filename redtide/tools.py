@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 
 from .cases import CaseBase
+from .config import RETRIEVAL
 from .series import analyze_series
 
 TOOLS_SCHEMA = [
@@ -30,8 +31,9 @@ TOOLS_SCHEMA = [
                     "query": {"type": "string",
                               "description": "Domain query, e.g. 暴雨 径流 营养盐 层化"},
                     "top_k": {"type": "integer",
-                              "description": "Number of entries to return (default 4)",
-                              "default": 4},
+                              "description": "Number of entries to return "
+                                             f"(default {RETRIEVAL.top_k})",
+                              "default": RETRIEVAL.top_k},
                 },
                 "required": ["query"],
             },
@@ -152,7 +154,8 @@ def make_executor(kb, cases: CaseBase | None = None):
     def execute_tool(name: str, args: dict) -> str:
         try:
             if name == "kb_search":
-                docs = kb.search(args["query"], int(args.get("top_k", 4)))
+                top_k = int(args.get("top_k") or RETRIEVAL.top_k)
+                docs = kb.search(args["query"], top_k)
                 return json.dumps(docs, ensure_ascii=False, indent=1)
 
             if name == "kb_stats":

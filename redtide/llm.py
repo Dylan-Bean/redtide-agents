@@ -385,6 +385,14 @@ def detect_provider() -> str:
     return "mock"
 
 
+def resolve_model(provider: str | None = None) -> str:
+    """The model id `chat` sends for this provider (explicit override or default)."""
+    provider = provider or detect_provider()
+    default = {"zhipu": ZHIPU_DEFAULT_MODEL, "deepseek": DEEPSEEK_DEFAULT_MODEL,
+               "anthropic_compat": ANTHROPIC_DEFAULT_MODEL}.get(provider, "mock")
+    return LLM.model or default
+
+
 def chat(messages, tools=None, temperature=None, max_tokens=None,
          model=None) -> LLMResponse:
     """统一入口。messages 为 OpenAI 风格；tools 为 OpenAI 风格 function schema。

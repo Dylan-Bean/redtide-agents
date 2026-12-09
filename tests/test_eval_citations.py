@@ -22,3 +22,11 @@ class CitationRegressionTests(unittest.TestCase):
         task = {"key_points": ["runoff"], "must_cite": False}
         self.assertTrue(judge_task(task, "runoff")["passed"])
         self.assertFalse(judge_task(task, "runoff [KB999]")["passed"])
+
+    def test_numbers_match_across_writings(self):
+        task = {"key_points": ["254206", "50000", "120000"], "must_cite": False}
+        report = ("峰值达 254,206 cells/L；阈值 5 × 10⁴，实测 1.2×10^5 cells/L，"
+                  "约 8.8×10⁶ 与 2.5×10 的写法不应干扰匹配")
+        verdict = judge_task(task, report)
+        self.assertEqual(verdict["misses"], [])
+        self.assertEqual(verdict["score"], 1.0)

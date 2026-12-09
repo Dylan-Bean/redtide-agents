@@ -2,9 +2,10 @@
 
 Run (from the repo root): streamlit run app/streamlit_app.py
 
-The UI exposes the full pipeline: question → four agents → cited report, with
+The UI runs the full graph — question → six agents → cited report — with
 optional image and CSV inputs that enter the same shared state as structured
-multimodal evidence.
+multimodal evidence. Sample evidence can be loaded with one button, so the
+multimodal branch can be tried without uploading a file.
 """
 import csv
 import sys
@@ -12,7 +13,8 @@ import tempfile
 import uuid
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 
 import streamlit as st
 
@@ -22,13 +24,18 @@ from redtide.kb import KnowledgeBase
 from redtide.series import analyze_series
 from redtide.svg_art import SVGGenerationError, generate_report_svg
 
+SAMPLE_IMAGE = ROOT / "assets" / "samples" / "val_000.jpg"
+SAMPLE_SERIES = ROOT / "data" / "real" / "sccoos_scripps_2023_2024.csv"
+
 st.set_page_config(page_title="Red Tide Multi-Agent Reasoning", page_icon="🌊", layout="wide")
 
 EXAMPLES = [
     "为什么暴雨后一周内容易发生赤潮？请给出机制链条。",
     "监测到米氏凯伦藻 5000 cells/L，是否超过预警阈值？应启动什么级别响应？",
     "2023 年东海发生了哪些赤潮事件？主要藻种和影响是什么？",
-    "这份叶绿素监测数据的峰值出现在什么时候？与藻华事件是否一致？",
+    "这张显微图里藻细胞密度如何？能直接判定赤潮等级吗？",          # + 示例图像
+    "这份叶绿素监测数据的峰值出现在什么时候？与藻华事件是否一致？",   # + 示例时序
+    "赤潮发生后溶解氧下降，能否说明赤潮是低氧的唯一原因？",
 ]
 
 
@@ -82,16 +89,36 @@ with st.sidebar:
 # ---------------- Main ----------------
 
 st.title("🌊 Red Tide Multi-Agent Reasoning")
-st.caption("Supervisor + 动力分析 / 生态识别 / 因果推理 / 证据审计 · LangGraph + hybrid RAG + "
-           "function calling + YOLO + time-series analysis")
+st.caption("6 个 Agent + 规则 Supervisor：假设生成 → 动力分析 ∥ 生态识别 → 因果推理 → "
+           "证据审计（可打回）→ 报告 · LangGraph + hybrid RAG + function calling + "
+           "YOLO + 时序分析")
 
-question = st.text_area("Question", key="question",
-                        value=st.session_state.get("question", EXAMPLES[0]), height=80)
-cols = st.columns(len(EXAMPLES))
-for i, ex in enumerate(EXAMPLES):
-    if cols[i].button(f"Example {i + 1}", key=f"ex{i}", help=ex):
-        st.session_state["question"] = ex
-        st.rerun()
+st.session_state.setdefault("question", EXAMPLES[0])
+question = st.text_area("Question", key="question", height=80)
+
+# An example may switch on the sample evidence its question is about.
+EXAMPLE_EVIDENCE = {3: "sample_image", 4: "sample_series"}
+
+
+def _load_example(idx: int):
+    """on_click callback: it runs before widgets are instantiated, so the
+    question box shows the example in the same rerun."""
+    st.session_state["question"] = EXAMPLES[idx]
+    if idx in EXAMPLE_EVIDENCE:
+        st.session_state[EXAMPLE_EVIDENCE[idx]] = True
+
+
+def _set_sample(key: str, value: bool):
+    st.session_state[key] = value
+
+
+for start in range(0, len(EXAMPLES), 3):
+    ex_cols = st.columns(3)
+    for offset, ex in enumerate(EXAMPLES[start:start + 3]):
+        idx = start + offset
+        ex_cols[offset].button(f"Example {idx + 1}", key=f"ex{idx}", help=ex,
+                               on_click=_load_example, args=(idx,))
+        ex_cols[offset].caption(ex if len(ex) <= 30 else ex[:30] + "…")
 
 # ---------------- Multimodal evidence ----------------
 
@@ -102,11 +129,24 @@ image_obs = []
 with col_img:
     uploaded = st.file_uploader("Microscopy / remote-sensing image",
                                 type=["jpg", "jpeg", "png"], key="image_upload")
+    b_load, b_clear = st.columns(2)
+    b_load.button("Use sample image", key="sample_image_on",
+                  help="assets/samples/val_000.jpg (synthetic microscopy)",
+                  on_click=_set_sample, args=("sample_image", True))
+    b_clear.button("Clear sample", key="sample_image_off",
+                   on_click=_set_sample, args=("sample_image", False))
+
+    image_path = None
     if uploaded:
         suffix = Path(uploaded.name).suffix or ".jpg"
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as fh:
             fh.write(uploaded.getbuffer())
             image_path = Path(fh.name)
+    elif st.session_state.get("sample_image"):
+        image_path = SAMPLE_IMAGE
+        st.caption(f"Sample image: {SAMPLE_IMAGE.name} (synthetic microscopy)")
+
+    if image_path:
         try:
             obs = vision.analyze_image(image_path)
             image_obs = [obs]
@@ -121,14 +161,29 @@ with col_img:
 series_obs = []
 with col_csv:
     uploaded_csv = st.file_uploader("Monitoring time series (CSV)", type=["csv"], key="csv_upload")
+    b_load, b_clear = st.columns(2)
+    b_load.button("Use sample series", key="sample_series_on",
+                  help="SCCOOS / CalHABMAP Scripps Pier weekly data, 2023–2024",
+                  on_click=_set_sample, args=("sample_series", True))
+    b_clear.button("Clear sample", key="sample_series_off",
+                   on_click=_set_sample, args=("sample_series", False))
+
+    series_path = None
     if uploaded_csv:
-        upload_dir = Path(__file__).resolve().parent.parent / "data" / "real" / "uploads"
+        upload_dir = ROOT / "data" / "real" / "uploads"
         upload_dir.mkdir(parents=True, exist_ok=True)
         series_path = upload_dir / f"{uuid.uuid4().hex}.csv"
         series_path.write_bytes(uploaded_csv.getbuffer())
+    elif st.session_state.get("sample_series"):
+        series_path = SAMPLE_SERIES
+        st.caption(f"Sample series: {SAMPLE_SERIES.name}")
+
+    if series_path:
         columns = _csv_columns(series_path)
         if columns:
-            value_col = st.selectbox("Value column", columns)
+            default_col = "Avg_Chloro" if "Avg_Chloro" in columns else columns[0]
+            value_col = st.selectbox("Value column", columns,
+                                     index=columns.index(default_col))
             threshold = st.number_input("Threshold (optional, 0 = off)", value=0.0)
             try:
                 obs = analyze_series(series_path, value_column=value_col,

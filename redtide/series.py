@@ -81,11 +81,13 @@ def analyze_series(path: str | Path, value_column: str | None = None,
         raise ValueError("no numeric column found")
 
     points = []
+    row_by_date = {}
     for row in rows:
         dt = _parse_date(row.get(date_col, ""))
         val = _to_float(row.get(value_col))
         if dt is not None and val is not None:
             points.append((dt, val))
+            row_by_date.setdefault(dt, row)
     if len(points) < 3:
         raise ValueError(f"not enough numeric points in {value_col}")
     points.sort(key=lambda x: x[0])
@@ -98,6 +100,14 @@ def analyze_series(path: str | Path, value_column: str | None = None,
     std = math.sqrt(variance)
     peak_idx = max(range(n), key=lambda i: values[i])
     trough_idx = min(range(n), key=lambda i: values[i])
+
+    # What the file actually measured, and the values on the peak day. With
+    # these an agent can name the measured groups that co-occurred instead of
+    # guessing at taxa the file never counted.
+    columns = [{"name": c, "unit": _unit_hint(rows[0].get(c, ""))} for c in numeric_cols]
+    peak_row = row_by_date[dates[peak_idx]]
+    peak_day_values = {c: round(v, 3) for c in numeric_cols
+                       if (v := _to_float(peak_row.get(c))) is not None}
 
     # least-squares slope in value units per day
     t0 = dates[0]
@@ -162,6 +172,8 @@ def analyze_series(path: str | Path, value_column: str | None = None,
         "std": round(std, 3),
         "min": {"date": dates[trough_idx].strftime("%Y-%m-%d"), "value": round(values[trough_idx], 3)},
         "max": {"date": dates[peak_idx].strftime("%Y-%m-%d"), "value": round(values[peak_idx], 3)},
+        "columns": columns,
+        "peak_day_values": peak_day_values,
         "trend": {"slope_per_day": round(slope, 5),
                   "total_change": round(total_change, 3),
                   "kendall_tau": tau,
@@ -185,11 +197,15 @@ def analyze_series(path: str | Path, value_column: str | None = None,
     if cp:
         cp_part = (f"；约在 {cp['date']} 出现一次{'上升' if cp['direction'] == 'up' else '下降'}"
                    f"突变（均值 {cp['mean_before']} → {cp['mean_after']}）")
+    others = [f"{c}={peak_day_values[c]:g}" for c in peak_day_values if c != value_col]
+    others_part = f"；峰值当日其余实测值：{'、'.join(others)}" if others else ""
     observation["summary"] = (
         f"{p.name} 的 {value_col}（{n} 个有效点，{observation['start']} 至 {observation['end']}）："
-        f"{peak_part}，整体呈{trend_cn}趋势（Kendall τ={tau}）{cp_part}。"
+        f"{peak_part}，整体呈{trend_cn}趋势（Kendall τ={tau}）{cp_part}{others_part}。"
     )
-    observation["note"] = "Deterministic computation from the CSV; units follow the source dataset."
+    observation["note"] = ("Deterministic computation from the CSV; units follow the source "
+                           "dataset. Only the listed columns were measured — any group or "
+                           "variable not among them is unknown, not zero.")
     return observation
 
 

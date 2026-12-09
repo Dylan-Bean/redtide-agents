@@ -52,7 +52,7 @@ file it points to; that is where the key insight lives.
 
 ## Day 3 — Multi-agent orchestration (LangGraph)
 
-**Run**: the Streamlit UI (`streamlit run app/streamlit_app.py`), ask an example question, expand the trajectory, and open the matching JSONL in `traces/`.
+**Run**: the Streamlit UI (`streamlit run app/streamlit_app.py`), ask an example question (examples 4 and 5 load the sample image and series), expand the trajectory, and open the matching JSONL in `traces/`.
 **Read**: `redtide/multi_agent.py` (state → supervisor → experts → audit → report)
 
 | Concept | Where to see it |
@@ -74,8 +74,8 @@ file it points to; that is where the key insight lives.
 
 ## Day 4 — MCP: USB for tools
 
-**Run**: `py scripts/04_test_mcp.py` (speak the protocol by hand) → merge the repo-root `.mcp.json` into your own project (Windows: `command` `python` → `py`), restart Claude Code, and see the three tools appear.
-**Read**: `mcp/redtide_mcp_server.py` (30 lines)
+**Run**: `py scripts/04_test_mcp.py` (speak the protocol by hand) → merge the repo-root `.mcp.json` into your own project (Windows: `command` `python` → `py`), restart Claude Code, and see the five tools appear.
+**Read**: `mcp/redtide_mcp_server.py`
 
 | Concept | Where to see it |
 |---|---|
@@ -103,6 +103,7 @@ the inference step → minimal reproduction + one-variable-at-a-time experiments
 py eval/retrieval_eval.py                       # dense vs BM25 vs hybrid
 py eval/run_eval.py --suite core --limit 5 --workers 2 --tag smoke
 py eval/run_eval.py --suite all --workers 4     # full 90-task benchmark
+py eval/report.py --tag benchmark_v1 full_v1 adv_v1   # merge batches into one summary
 ```
 **Read**: `eval/judge.py` → `eval/attribute.py` → `eval/run_eval.py`
 
@@ -113,6 +114,7 @@ py eval/run_eval.py --suite all --workers 4     # full 90-task benchmark
 | Retrieval metrics: Recall@1/3/5 and MRR, reported per difficulty group | `eval/retrieval_eval.py` |
 | **Failure attribution buckets**: locate before you optimize, never blind-tune prompts | attribute.py |
 | Parallel evaluation: thread pool, incremental JSONL, per-task trajectory | run_eval.py |
+| The config a batch ran under is stored next to its scores | run_eval.py `run_config`, summary.py |
 | Local-only results: the harness is the deliverable, not a frozen number | `eval/output/` is git-ignored |
 
 **Self-check**:
@@ -137,6 +139,9 @@ py scripts/08_real_demo.py
 | Image observation: YOLO detector or OpenCV blob fallback, quality + uncertainty | `redtide/vision.py` |
 | Time-series observation: peak / Kendall trend / changepoint / monthly means | `redtide/series.py` |
 | How observations enter the graph and become `[IMG1]` / `[TS1]` citations | `multi_agent.py::_ask_expert` / `report` |
+| A length cap must not cut off the fields at the end of an observation | `multi_agent.py::_image_view` |
+| Measured columns and peak-day values: name what the file counted, call the rest unknown | `series.py` `columns` / `peak_day_values` |
+| Deterministic numbers travel to the report as facts to quote | `multi_agent.py::_tool_facts` |
 | Deterministic numeric tools instead of model arithmetic | `tools.py::analyze_timeseries` |
 | Real events from official bulletins, cited as `[CASE###]` | `knowledge/cases.jsonl`, `cases.py` |
 | Cross-modal consistency check | `multi_agent.py::audit` prompt |

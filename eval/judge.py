@@ -31,8 +31,28 @@ def load_valid_ids() -> tuple[set[str], set[str]]:
     return kb_ids, case_ids
 
 
+_SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
+_SCIENTIFIC = re.compile(r"(\d+(?:\.\d+)?)[×x*·]10\^?([0-9⁰¹²³⁴⁵⁶⁷⁸⁹]+)")
+
+
+def _expand_scientific(text: str) -> str:
+    """Plain forms of every number written in scientific notation, appended so
+    that a key point can match either writing: '5×10⁴' also reads as '50000'."""
+    plain = []
+    for match in _SCIENTIFIC.finditer(text):
+        exponent = int(match.group(2).translate(_SUPERSCRIPTS))
+        value = float(match.group(1)) * 10 ** exponent
+        if abs(exponent) <= 15 and value == int(value):
+            plain.append(str(int(value)))
+    return (" " + " ".join(plain)) if plain else ""
+
+
 def _norm(text: str) -> str:
-    return re.sub(r"\s+", "", text or "").lower()
+    """Lower-case and drop whitespace, unwrap thousands separators ("254,206"
+    → "254206"), and append plain forms of scientific notation."""
+    text = re.sub(r"\s+", "", text or "").lower()
+    text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+    return text + _expand_scientific(text)
 
 
 def _tool_names(trace) -> set[str]:

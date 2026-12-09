@@ -1,7 +1,7 @@
 """Visual evidence branch (multimodal input).
 
 Two backends, selected automatically:
-  1. YOLO detector if a weights file exists (default: models/algae_yolov8n.pt),
+  1. YOLO detector if a weights file exists (default: models/algae_yolo11n.pt),
      trained on synthetic microscopy-like images as a teaching detector;
   2. classical OpenCV segmentation fallback (green/dark blob counting) so the
      demo still produces visual evidence with no weights.
@@ -118,14 +118,15 @@ def analyze_image(path: str | Path, weights: str | Path | None = None,
         "count": len(dets),
         "density_per_100k_px": round(density, 2),
         "coverage": round(coverage, 4),
-        "detections": dets[:50],
         "species_candidates": species,
         "quality": q,
         "uncertainty": round(uncertainty, 2),
         "summary": (f"图像（{method}）检测到 {len(dets)} 个藻类样目标，"
                     f"覆盖度 {coverage:.2%}，密度 {density:.1f}/10万像素；"
-                    f"清晰度{'合格' if q['sharp_enough'] else '偏低'}。"),
+                    f"清晰度{'合格' if q['sharp_enough'] else '偏低'}"
+                    f"（Laplacian 方差 {q['blur_score']}），不确定度 {uncertainty:.2f}。"),
         "note": "教学用视觉证据；物理密度需配合视野面积/放大倍率标定。",
+        "detections": dets[:50],
     }
 
 

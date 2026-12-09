@@ -1,10 +1,12 @@
 # Red Tide Multi-Agent Reasoning 🌊
 
 A complete, runnable multi-agent system for harmful-algal-bloom (red tide)
-mechanism reasoning. A supervisor routes work to four domain agents, evidence
-flows through **three channels** — a curated knowledge base, documented real
-events, and measured multimodal data (microscopy images + monitoring time
-series) — and every claim in the final report must carry a citation.
+mechanism reasoning. A deterministic supervisor coordinates **six LLM agents**
+— hypothesis, three tool-using domain experts, evidence audit and report
+writer — evidence flows through **three channels** — a curated knowledge base,
+documented real events, and measured multimodal data (microscopy images +
+monitoring time series) — and every claim in the final report must carry a
+citation.
 
 **LangGraph · function calling · hybrid RAG · YOLO · real bulletins · evaluation & failure attribution**
 
@@ -47,7 +49,7 @@ graph re-audits and writes the report.
 | Multimodal evidence: image + numeric time series | `redtide/vision.py`, `redtide/series.py` |
 | Structured real-event retrieval | `redtide/cases.py`, `knowledge/cases.jsonl` |
 | Evaluation, failure attribution, retrieval metrics | `eval/` |
-| Streamlit UI with image / CSV upload | `app/streamlit_app.py` |
+| Streamlit UI: image / CSV upload, one-click sample evidence | `app/streamlit_app.py` |
 | MCP server exposing the same tools | `mcp/redtide_mcp_server.py` |
 
 ## Quick start
@@ -74,11 +76,14 @@ python scripts/07_multi_agent_demo.py "叶绿素峰值和趋势如何？" --seri
 # 5. Full multimodal + real-case demo
 python scripts/08_real_demo.py
 
-# 6. Browser UI
+# 6. Browser UI — examples 4 and 5 load the sample image / sample series
 streamlit run app/streamlit_app.py
 ```
 
 Windows: use `py -3.12` if `python` is not on PATH, and `copy` instead of `cp`.
+
+The UI calls the model with the key in your `.env`. To keep it reachable from
+this machine only, start it with `--server.address 127.0.0.1`.
 
 ## Evidence channels
 
@@ -95,12 +100,15 @@ Windows: use `py -3.12` if `python` is not on PATH, and `copy` instead of `cp`.
      structured observation (count, density, coverage, quality, uncertainty)
      enters the shared state and is cited as `[IMG1]`.
    - time series: a deterministic analyser returns peak, trend (Kendall τ),
-     single changepoint, monthly means and threshold exceedance; cited as
-     `[TS1]`. A real weekly SCCOOS/CalHABMAP sample ships in `data/real/`.
+     single changepoint, monthly means and threshold exceedance, together with
+     the columns the file actually measured and their values on the peak day;
+     cited as `[TS1]`. A real weekly SCCOOS/CalHABMAP sample ships in `data/real/`.
 
 The report prompt requires the matching citation for every channel used, and
 the audit agent checks cross-agent and cross-modal consistency instead of
-letting a single agent's narrative stand.
+letting a single agent's narrative stand. Numbers that code computed — a
+threshold, a peak, an image-quality verdict — reach the report writer as facts
+to quote; groups the data never measured are reported as unknown, not guessed.
 
 ## Tools (function calling)
 
@@ -114,7 +122,7 @@ letting a single agent's narrative stand.
 
 Tools never raise: errors are returned as JSON and fed back to the model, so an
 agent can retry or change strategy. Each expert gets only the tools relevant to
-its role.
+its role, and `RETRIEVAL_TOP_K` sets how many entries one `kb_search` returns.
 
 ## Evaluation
 
@@ -133,10 +141,13 @@ The benchmark has **90 tasks in six suites** plus a **90-query retrieval set**:
 python eval/retrieval_eval.py                 # dense vs BM25 vs hybrid
 python eval/run_eval.py --suite all --workers 4
 python eval/run_eval.py --suite core --limit 3 --workers 2 --tag smoke
+python eval/report.py --tag benchmark_v1 full_v1 adv_v1   # merge batches
 ```
 
 Every task records score, pass flag, required-tool use, citations, rounds,
-tokens, latency and a full trajectory. Failures are attributed to
+tokens, latency and a full trajectory, and `summary.json` keeps the config the
+batch ran under (provider, model, retrieval mode, `top_k`, audit send-back).
+Failures are attributed to
 `tool_error / tool_not_called / no_report / citation_missing / case_missing /
 modality_ignored / retrieval_miss / evidence_underused` — attribute first, then
 fix code or prompts. Results are written to `eval/output/` and are
@@ -150,8 +161,8 @@ redtide/            core package: config / llm / embeddings / kb / retrieval / t
                     cases / series / vision / multi_agent / parsing / trace / svg_art
 scripts/            teaching + demo scripts (API → agent loop → RAG → MCP → YOLO → demo → cases)
 mcp/                MCP server (stdio) exposing the same tools
-app/                Streamlit UI (multi-agent, image upload, CSV upload)
-eval/               task suites / judge / attribution / retrieval metrics / runner
+app/                Streamlit UI (multi-agent, image / CSV upload, sample evidence)
+eval/               task suites / judge / attribution / retrieval metrics / runner / merge
 knowledge/          corpus.jsonl + cases.jsonl + auto-built FAISS index
 models/             algae_yolo11n.pt (teaching detector; rebuild with script 06)
 assets/samples/     eight synthetic microscopy images used by the multimodal suite
@@ -192,10 +203,10 @@ MIT — see [LICENSE](LICENSE).
 
 ## 中文简介
 
-以"赤潮机制推演"为场景的完整多智能体系统：**主管调度 → 动力分析 ∥ 生态识别 →
-因果推理 → 证据审计（可打回）→ 报告**。每条结论必须带 `[KB###]` / `[CASE###]` /
-`[IMG1]` / `[TS1]` 引用；知识库、真实公报事件、图像与时序数据三条证据通道在
-共享状态中汇合。
+以"赤潮机制推演"为场景的完整多智能体系统：**6 个 Agent + 规则 Supervisor**——
+假设生成 → 动力分析 ∥ 生态识别 → 因果推理 → 证据审计（可打回）→ 报告。每条结论
+必须带 `[KB###]` / `[CASE###]` / `[IMG1]` / `[TS1]` 引用；知识库、真实公报事件、
+图像与时序数据三条证据通道在共享状态中汇合。
 
 ```bash
 python scripts/03_build_kb.py

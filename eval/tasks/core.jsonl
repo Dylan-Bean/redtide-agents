@@ -10,7 +10,7 @@
 {"id": "T10", "category": "发生机制", "question": "产毒甲藻为什么能逃脱浮游动物的摄食控制？", "key_points": ["毒素|毒害", "摄食率下降|捕食逃逸|拒食", "优势|维持"], "must_cite": true}
 {"id": "T11", "category": "主要藻种", "question": "夜光藻赤潮有什么危害？发现后养殖户应该怎么做？", "key_points": ["无毒|不产毒", "耗氧|窒息|鳃", "监测|关注|预警"], "must_cite": true}
 {"id": "T12", "category": "主要藻种", "question": "为什么发现亚历山大藻赤潮必须从严处置？", "key_points": ["PSP|麻痹性贝毒|石房蛤", "贝类|富集", "禁捕|从严|阈值低"], "must_cite": true}
-{"id": "T13", "category": "主要藻种", "question": "米氏凯伦藻赤潮的主要危害是什么？", "key_points": ["溶血|鱼毒|鳃", "死亡|经济损失", "应急|处置优先"], "must_cite": true}
+{"id": "T13", "category": "主要藻种", "question": "米氏凯伦藻赤潮的主要危害是什么？", "key_points": ["溶血|鱼毒|鳃", "死亡|经济损失", "应急|处置|管理响应|预警上报|重点物种"], "must_cite": true}
 {"id": "T14", "category": "主要藻种", "question": "东海原甲藻赤潮为什么每年春季在长江口外大规模爆发？", "key_points": ["长江|冲淡水|口", "营养盐|氮磷", "春季|水温|季节"], "must_cite": true}
 {"id": "T15", "category": "主要藻种", "question": "为什么说中肋骨条藻是富营养化的指示种？", "key_points": ["硅藻| opportunistic|机会种", "富营养|高氮磷", "河口|近岸"], "must_cite": true}
 {"id": "T16", "category": "主要藻种", "question": "产毒赤潮藻是如何跨海域扩散的？如何防控？", "key_points": ["压载水|船舶", "孢囊|休眠", "口岸|监测|公约"], "must_cite": true}
