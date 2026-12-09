@@ -26,6 +26,7 @@ All routing decisions and tool calls are written to the JSONL trajectory.
 from __future__ import annotations
 
 import json
+import re
 from typing import Annotated, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -83,6 +84,20 @@ def _image_view(images: list[dict]) -> list[dict]:
     the end (quality, uncertainty, summary) are the ones that get cut off."""
     return [{**{k: v for k, v in obs.items() if k != "detections"},
              "detections_sample": obs.get("detections", [])[:3]} for obs in images]
+
+
+CITATION_PAREN = re.compile(
+    r"[（(]\s*((?:KB|CASE)[A-Z0-9]+(?:[-–—][A-Z0-9]+)*"
+    r"(?:\s*[、,，;/]\s*(?:KB|CASE)[A-Z0-9]+(?:[-–—][A-Z0-9]+)*)*)\s*[）)]")
+
+
+def _normalize_citations(text: str) -> str:
+    """House style: citations are square-bracket tokens. Some runs write
+    （KB001、KB019） instead; rewrite those lists as [KB001][KB019]."""
+    def repl(match: re.Match) -> str:
+        ids = re.findall(r"(?:KB|CASE)[A-Z0-9]+(?:[-–—][A-Z0-9]+)*", match.group(1))
+        return "".join(f"[{cid}]" for cid in ids)
+    return CITATION_PAREN.sub(repl, text or "")
 
 
 def _tool_facts(messages: list[dict]) -> list[dict]:
@@ -397,7 +412,8 @@ def build_graph(kb, trace, cases: CaseBase | None = None):
                  "图像证据标注 [IMG1]；时序证据标注 [TS1]。没有证据支持的断言不要写。"
                  "确定性工具结果（阈值、比值、响应级别）和观测字段（清晰度是否合格、"
                  "不确定度、峰值、趋势）必须原样引用，写出具体数值，不得改写或另作估计；"
-                 "时序中只有 columns 列出的指标是实测值，未测定的类群只能说明无法判断。")
+                 "时序中只有 columns 列出的指标是实测值，未测定的类群只能说明无法判断。"
+                 "引用一律写成方括号形式 [KB001][KB019]，不得用括号列编号。")
         user = (f"问题：{state['question']}\n"
                 f"专家结论：\n{view}\n"
                 f"确定性工具结果：\n{facts_view}\n"
@@ -413,6 +429,7 @@ def build_graph(kb, trace, cases: CaseBase | None = None):
             content = resp.content or ""
         except Exception as exc:
             content = f"（报告生成失败：{type(exc).__name__}: {exc}）"
+        content = _normalize_citations(content)
         trace.log("report", "output", length=len(content))
         return {"report": content}
 

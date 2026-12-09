@@ -33,6 +33,13 @@ class MultiAgentTests(unittest.TestCase):
         plans = [e for e in res["trace"].events if e["action"] == "plan"]
         self.assertEqual(plans[0]["next"], ["physical", "ecological"])
 
+    def test_citation_style_is_normalized(self):
+        from redtide.multi_agent import _normalize_citations
+        text = "春季径流带来氮磷（KB001、KB019），事件见（CASE2023-01, CASE2022-10）。"
+        self.assertEqual(_normalize_citations(text),
+                         "春季径流带来氮磷[KB001][KB019]，事件见[CASE2023-01][CASE2022-10]。")
+        self.assertEqual(_normalize_citations("已标注 [KB005] 的句子"), "已标注 [KB005] 的句子")
+
     def test_audit_send_back(self):
         from redtide import multi_agent
         orig = multi_agent.llm.chat
