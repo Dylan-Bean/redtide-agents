@@ -34,3 +34,21 @@ class PortfolioRegressionTests(unittest.TestCase):
         self.assertFalse(state["ready"])
         self.assertEqual(state["audit_status"], "error")
         self.assertIn("暂定报告", state["report"])
+
+    def test_exhausted_audit_remains_insufficient(self):
+        from redtide import multi_agent
+        import json
+        class StubKB:
+            def search(self, query, top_k=3):
+                return [{"id": "KB001", "title": "赤潮", "abstract": "营养盐"}]
+        original = multi_agent.llm.chat
+        def fake(messages, **kwargs):
+            if "证据审计智能体" in messages[0]["content"]:
+                return multi_agent.llm.LLMResponse(content=json.dumps({
+                    "ready": False, "missing_evidence": ["缺失证据"], "send_to": "physical"}))
+            return original(messages, **kwargs)
+        with patch.object(cfg.LLM, "provider", "mock"), patch.object(cfg.ORCHESTRATOR, "critic_allow_return", True), patch.object(multi_agent.llm, "chat", side_effect=fake):
+            state = multi_agent.run("赤潮", StubKB())["state"]
+        self.assertEqual(state["round"], 2)
+        self.assertEqual(state["audit_status"], "insufficient")
+        self.assertFalse(state["ready"])

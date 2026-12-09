@@ -13,6 +13,7 @@ python eval/run_eval.py --suite all --workers 1 --tag multi
 python eval/run_eval.py --suite all --workers 1 --tag single --architecture single
 python eval/run_eval.py --suite all --workers 1 --tag no_audit --no-audit
 python eval/run_eval.py --suite all --workers 1 --tag no_return --no-return
+python eval/compare.py multi single no_audit no_return
 ```
 
 For provider comparison set LLM_PROVIDER and LLM_MODEL explicitly for each run; use identical task IDs and other config. Use real APIs only with authorization, and report actual prompt/completion tokens; costs require provider-specific effective prices, including caching and thinking charges. Mock tokens are synthetic. Do not compare mock performance with real API runs. Single and multi use the same evidence inputs, tools, corpus and judge; their call budgets differ by design, so report cost/quality trade-offs. No-audit and no-return are distinct ablations.

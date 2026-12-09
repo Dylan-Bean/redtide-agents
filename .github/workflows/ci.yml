@@ -1,0 +1,25 @@
+name: Offline tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    env:
+      LLM_PROVIDER: mock
+      RETRIEVAL_MODE: bm25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install numpy python-dotenv langgraph httpx opencv-python-headless scipy
+      - run: python -m compileall -q redtide eval app scripts tests
+      - run: python -m unittest discover -s tests -v
+      - run: python eval/retrieval_eval.py --modes bm25 --top-k 5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-bm25-retrieval
+          path: eval/output/retrieval/retrieval_summary.json

@@ -209,7 +209,9 @@ def _ask_expert(role: str, state: MAState, kb, cases, trace):
     prior_view = {k: v.get("summary", "") for k, v in prior.items()
                   if k in EXPERTS and k != role}
     if prior_view and role == "causal":
-        user.append("前序专家结论：" + json.dumps(prior_view, ensure_ascii=False))
+        user.append("前序专家结论：" + json.dumps(prior_view, ensure_ascii=False)[:6000])
+    if state.get("round", 1) > 1 and state.get("missing_evidence"):
+        user.append("审计要求补充的证据：" + json.dumps(state["missing_evidence"], ensure_ascii=False)[:2000])
     if image_obs:
         user.append("图像观测（多模态证据，引用为 [IMG1]）："
                     + json.dumps(_image_view(image_obs), ensure_ascii=False)[:OBSERVATION_CHARS])
@@ -387,6 +389,9 @@ def build_graph(kb, trace, cases: CaseBase | None = None, *, audit_enabled=True)
 
         send_to = data.get("send_to", "") if data.get("send_to") in EXPERTS else ""
         ready = data["ready"] and not data["missing_evidence"] and not failed
+        if any(note.get("error") or note.get("source") == "fallback" for role, note in state.get("agent_notes", {}).items() if role in EXPERTS):
+            ready = False
+            data["missing_evidence"].append("存在专家执行或解析失败，需复核")
         retry = (not ready and not failed and ORCHESTRATOR.critic_allow_return
                  and state.get("round", 1) < 2 and bool(send_to))
         status = "error" if failed else "passed" if ready else "retry" if retry else "insufficient"

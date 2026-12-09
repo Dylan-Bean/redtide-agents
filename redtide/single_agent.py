@@ -3,6 +3,7 @@ No supervisor or audit. Different token budgets are measured, not assumed equal.
 """
 import json
 from .loop import run_tool_loop
+from . import llm
 from .tools import make_executor, tools_for_role
 from .multi_agent import _image_view, _tool_facts, _normalize_citations, _case_relevant
 from .citation import check_report
@@ -20,6 +21,9 @@ def run(question, kb, *, trace=None, cases=None, image_observations=None, timese
          json.dumps(_image_view(images), ensure_ascii=False) + "\n时序：" +
          json.dumps(series, ensure_ascii=False)}
     ]
+    # Mock has canned role responses, not a fair single-agent baseline.
+    if llm.detect_provider() == "mock":
+        messages[0]["content"] = "【证据检索】" + messages[0]["content"]
     msgs, results = run_tool_loop(messages, tools_for_role("ecological", _case_relevant(question)),
                                   make_executor(kb, cases), trace=trace, agent="single", max_steps=12)
     state = {"question": question, "evidence": [], "cases": [], "image_observations": images,

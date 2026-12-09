@@ -40,11 +40,9 @@ EXAMPLES = [
 ]
 
 
-@st.cache_resource(show_spinner="Loading knowledge base and embedding model…")
+@st.cache_resource(show_spinner="Loading knowledge base…")
 def get_kb() -> KnowledgeBase:
-    kb = KnowledgeBase(provider=cfg.RETRIEVAL.embedding_provider)
-    kb.ensure()
-    return kb
+    return KnowledgeBase(provider=cfg.RETRIEVAL.embedding_provider)
 
 
 def _csv_columns(path: Path) -> list[str]:
@@ -107,8 +105,8 @@ def _load_example(idx: int):
     """on_click callback: it runs before widgets are instantiated, so the
     question box shows the example in the same rerun."""
     st.session_state["question"] = EXAMPLES[idx]
-    if idx in EXAMPLE_EVIDENCE:
-        st.session_state[EXAMPLE_EVIDENCE[idx]] = True
+    st.session_state["sample_image"] = idx == 3
+    st.session_state["sample_series"] = idx == 4
 
 
 def _set_sample(key: str, value: bool):

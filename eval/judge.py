@@ -41,8 +41,10 @@ def _expand_scientific(text: str) -> str:
     plain = []
     for match in _SCIENTIFIC.finditer(text):
         exponent = int(match.group(2).translate(_SUPERSCRIPTS))
+        if abs(exponent) > 15:
+            continue
         value = float(match.group(1)) * 10 ** exponent
-        if abs(exponent) <= 15 and value == int(value):
+        if value == int(value):
             plain.append(str(int(value)))
     return (" " + " ".join(plain)) if plain else ""
 
