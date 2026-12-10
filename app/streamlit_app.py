@@ -8,6 +8,7 @@ multimodal evidence. Sample evidence can be loaded with one button, so the
 multimodal branch can be tried without uploading a file.
 """
 import csv
+import json
 import sys
 import tempfile
 import uuid
@@ -23,6 +24,7 @@ from redtide import llm, multi_agent, vision
 from redtide.kb import KnowledgeBase
 from redtide.series import analyze_series
 from redtide.svg_art import SVGGenerationError, generate_report_svg
+from redtide.claim_review import review_claims
 
 SAMPLE_IMAGE = ROOT / "assets" / "samples" / "val_000.jpg"
 SAMPLE_SERIES = ROOT / "data" / "real" / "sccoos_scripps_2023_2024.csv"
@@ -39,11 +41,9 @@ EXAMPLES = [
 ]
 
 
-@st.cache_resource(show_spinner="Loading knowledge base and embedding model…")
+@st.cache_resource(show_spinner="Loading knowledge base…")
 def get_kb() -> KnowledgeBase:
-    kb = KnowledgeBase(provider=cfg.RETRIEVAL.embedding_provider)
-    kb.ensure()
-    return kb
+    return KnowledgeBase(provider=cfg.RETRIEVAL.embedding_provider)
 
 
 def _csv_columns(path: Path) -> list[str]:
@@ -74,13 +74,15 @@ with st.sidebar:
     provider = llm.detect_provider()
     st.markdown(f"- LLM backend: `{provider}`"
                 + (" (no key configured — offline mock mode)" if provider == "mock" else ""))
-    st.json(get_kb().stats(), expanded=False)
+    if provider == "mock":
+        st.info("Mock mode illustrates routing only; it does not measure LLM quality.")
 
     st.header("Retrieval")
     cfg.RETRIEVAL.mode = st.selectbox(
         "Mode", ["hybrid", "vector", "bm25"],
         index=["hybrid", "vector", "bm25"].index(cfg.RETRIEVAL.mode),
         help="hybrid = dense embeddings + BM25 fused with RRF")
+    st.json(get_kb().stats(), expanded=False)
     cfg.RETRIEVAL.top_k = st.slider("top_k", 2, 8, cfg.RETRIEVAL.top_k)
     cfg.ORCHESTRATOR.critic_allow_return = st.toggle(
         "Allow audit agent to send work back", value=cfg.ORCHESTRATOR.critic_allow_return,
@@ -104,8 +106,8 @@ def _load_example(idx: int):
     """on_click callback: it runs before widgets are instantiated, so the
     question box shows the example in the same rerun."""
     st.session_state["question"] = EXAMPLES[idx]
-    if idx in EXAMPLE_EVIDENCE:
-        st.session_state[EXAMPLE_EVIDENCE[idx]] = True
+    st.session_state["sample_image"] = idx == 3
+    st.session_state["sample_series"] = idx == 4
 
 
 def _set_sample(key: str, value: bool):
@@ -217,6 +219,7 @@ if st.button("Run reasoning", type="primary"):
             "trace_id": result["trace"].run_id,
             "total_tokens": result["trace"].total_tokens,
         }
+        st.session_state["claim_review"] = None
         st.session_state["generated_svg"] = ""
         st.session_state["svg_generation_error"] = ""
         st.session_state["svg_question"] = state.get("question", question)
@@ -227,6 +230,20 @@ if last_result := st.session_state.get("last_result"):
     if state.get("error"):
         st.error(f"Run failed: {state['error']}")
     st.markdown(state.get("report") or "(no report output)")
+    st.caption(f"Audit status: {state.get('audit_status', 'unknown')}")
+    if state.get("citation_check"):
+        with st.expander("Evidence provenance & claim review candidates", expanded=True):
+            st.json(state["citation_check"])
+            st.caption("ID provenance and lexical triage only; semantic entailment is not certified.")
+            if provider != "mock" and st.button("Review cited claims with model"):
+                facts = []
+                for note in state.get("agent_notes", {}).values():
+                    for fact in note.get("tool_facts", []) or []:
+                        if fact not in facts:
+                            facts.append(fact)
+                st.session_state["claim_review"] = review_claims(state.get("report", ""), state, facts)
+            if st.session_state.get("claim_review"):
+                st.json(st.session_state["claim_review"])
 
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("KB evidence", f"{len(state.get('evidence', []))} docs")
@@ -278,5 +295,5 @@ if last_result := st.session_state.get("last_result"):
             st.markdown(f"`{icon} {e['agent']} · {e['action']}`  \n"
                         f"```\n{str(brief)[:400]}\n```")
     st.download_button("Download trajectory JSONL",
-                       data="\n".join(str(e) for e in last_result["trace_events"]),
+                       data="\n".join(json.dumps(e, ensure_ascii=False) for e in last_result["trace_events"]),
                        file_name=f"{last_result['trace_id']}.jsonl", mime="application/jsonl")

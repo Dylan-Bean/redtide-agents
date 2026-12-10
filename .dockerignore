@@ -1,0 +1,12 @@
+.git
+.env
+.env.*
+.venv
+__pycache__
+traces
+eval/output
+knowledge/index
+sessions
+data/real/uploads
+runs
+models/*.pt

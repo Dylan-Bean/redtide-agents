@@ -10,6 +10,12 @@ citation.
 
 **LangGraph · function calling · hybrid RAG · YOLO · real bulletins · evaluation & failure attribution**
 
+## Getting started
+
+- [Local usage and deployment guide](docs/usage.md)
+- [Evaluation protocol and evidence status](docs/benchmark_protocol.md)
+- No LLM key required for the explicitly labelled mock/BM25 workflow. Mock scores are **not** real-model quality or latency claims.
+
 ## Architecture
 
 ```mermaid
@@ -32,8 +38,7 @@ flowchart TB
     J[Trajectory JSONL] -.-> S & P & E & C & A & R
 ```
 
-Routing is a deterministic policy, so the same question produces the same
-topology and the trajectory can be audited. The first evidence round runs
+The supervisor uses deterministic routing for a given graph state; LLM audit decisions can vary between runs. The trajectory records the actual route. The first evidence round runs
 `physical` and `ecological` **concurrently** as separate LangGraph tasks
 (`Send` fan-out with state reducers); `causal` then synthesises both; `audit`
 may send one named expert back for a second round (max two), after which the
@@ -104,7 +109,7 @@ this machine only, start it with `--server.address 127.0.0.1`.
      the columns the file actually measured and their values on the peak day;
      cited as `[TS1]`. A real weekly SCCOOS/CalHABMAP sample ships in `data/real/`.
 
-The report prompt requires the matching citation for every channel used, and
+The report prompt requires the matching citation for every channel used. Run-scoped citation provenance checks flag citations not retrieved or observed in that execution. Lexical review candidates are not semantic entailment. Failed/exhausted audit is explicitly marked provisional, and
 the audit agent checks cross-agent and cross-modal consistency instead of
 letting a single agent's narrative stand. Numbers that code computed — a
 threshold, a peak, an image-quality verdict — reach the report writer as facts
@@ -125,6 +130,10 @@ agent can retry or change strategy. Each expert gets only the tools relevant to
 its role, and `RETRIEVAL_TOP_K` sets how many entries one `kb_search` returns.
 
 ## Evaluation
+
+### Verified retrieval baseline
+
+On 90 labeled queries (40 title, 25 paraphrase, 25 hard), BM25-only retrieval achieved Recall@1 **92.2%**, Recall@3 **96.7%**, Recall@5 **97.8%**, MRR@5 **0.944**; hard-subset Recall@1 **76.0%**. These are measured results from [CI run 48326757777](https://github.com/Dylan-Bean/redtide-agents/actions/runs/48326757777), revision `2bf83ed`, not real-model end-to-end accuracy. See [benchmark details](docs/benchmarks/bm25.md).
 
 The benchmark has **90 tasks in six suites** plus a **90-query retrieval set**:
 
@@ -151,8 +160,7 @@ Failures are attributed to
 `tool_error / tool_not_called / no_report / citation_missing / case_missing /
 modality_ignored / retrieval_miss / evidence_underused` — attribute first, then
 fix code or prompts. Results are written to `eval/output/` and are
-**deliberately git-ignored**: the harness is the deliverable, not a frozen
-number.
+**deliberately git-ignored** to avoid publishing private inputs. Publish selected sanitized benchmark artifacts with commit/model/config metadata. See the [evaluation protocol](docs/benchmark_protocol.md).
 
 ## Directory
 
@@ -189,6 +197,13 @@ LEARNING.md         a guided path through every module
 - **Multimodal honesty**: a single microscopy frame cannot separate in-situ
   growth from physical accumulation, and a single station cannot establish
   causation. The audit prompt and the report's data-gap section must say so.
+
+## Reliability and context management
+
+- Runtime tool allowlist: only the current role's declared tools execute.
+- Evidence provenance checks the citations against the evidence supplied to that run, not just the global corpus. Optional model-based claim review reports supported, contradicted, or insufficient evidence; it is not a guarantee of scientific validity.
+- Bounded structured context packs preserve complete JSON values; omitted items are counted. Local opt-in session memory records user questions, bounded report excerpts and provenance metadata; prior reports are untrusted context, not new evidence.
+- Offline CI uses mock inference and BM25. Real inference, hybrid retrieval and synthetic detector scores must be evaluated separately.
 
 ## Boundary
 

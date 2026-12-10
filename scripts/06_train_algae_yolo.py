@@ -10,6 +10,7 @@ Run: py scripts/06_train_algae_yolo.py
 from __future__ import annotations
 
 import random
+import argparse
 from pathlib import Path
 
 import cv2
@@ -18,7 +19,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data" / "algae_synth"
 MODELS = ROOT / "models"
-BASE_WEIGHTS = Path(r"D:\claude\yolo-learning\yolo11n.pt")
+BASE_WEIGHTS = "yolo11n.pt"
 
 random.seed(42)
 np.random.seed(42)
@@ -51,6 +52,11 @@ def make_image(path: Path, label_path: Path, n_cells: int):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--weights", default=BASE_WEIGHTS)
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--epochs", type=int, default=30)
+    args = parser.parse_args()
     for split, n in (("train", 180), ("val", 40)):
         img_dir = DATA / "images" / split
         lbl_dir = DATA / "labels" / split
@@ -65,9 +71,9 @@ def main():
 
     from ultralytics import YOLO
     MODELS.mkdir(exist_ok=True)
-    model = YOLO(str(BASE_WEIGHTS))
-    model.train(data=str(DATA / "data.yaml"), epochs=30, imgsz=640, batch=8,
-                device=0, workers=0, project=str(ROOT / "runs"), name="algae_synth",
+    model = YOLO(args.weights)
+    model.train(data=str(DATA / "data.yaml"), epochs=args.epochs, imgsz=640, batch=8,
+                device=args.device, workers=0, project=str(ROOT / "runs"), name="algae_synth",
                 exist_ok=True, verbose=False)
     best = ROOT / "runs" / "algae_synth" / "weights" / "best.pt"
     target = MODELS / "algae_yolo11n.pt"
