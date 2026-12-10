@@ -262,7 +262,7 @@ def _latest_system_tag(messages) -> str:
         if m["role"] == "system":
             c = m["content"]
             for tag in ("假设生成", "动力分析", "生态识别", "因果推理",
-                        "证据审计", "审计批判", "报告撰写", "查询改写"):
+                        "证据审计", "审计批判", "报告撰写", "查询改写", "证据检索"):
                 if tag in c:
                     return tag
     return ""
