@@ -86,3 +86,18 @@ class ReliabilityRegressionTests(unittest.TestCase):
         from redtide.claim_review import review_claims
         with patch.object(cfg.LLM, "provider", "mock"):
             self.assertEqual(review_claims("x [KB001]", {})["status"], "unavailable_in_mock")
+
+    def test_single_agent_smoke(self):
+        from redtide.single_agent import run
+        with patch.object(cfg.LLM, "provider", "mock"), patch.object(cfg.RETRIEVAL, "mode", "bm25"):
+            result = run("为什么暴雨后一周容易发生赤潮？", KnowledgeBase())
+        self.assertTrue(result["state"].get("report"))
+        self.assertTrue(result["trace"].tool_calls)
+        self.assertGreater(result["trace"].total_tokens, 0)
+        self.assertTrue(result["state"]["citation_check"]["provenance_ok"])
+
+    def test_multi_agent_mock_citations_from_retrieval(self):
+        from redtide.multi_agent import run
+        with patch.object(cfg.LLM, "provider", "mock"), patch.object(cfg.RETRIEVAL, "mode", "bm25"):
+            result = run("为什么暴雨后一周容易发生赤潮？", KnowledgeBase())
+        self.assertTrue(result["state"]["citation_check"]["provenance_ok"])

@@ -6,6 +6,7 @@ from .loop import run_tool_loop
 from . import llm
 from .tools import make_executor, tools_for_role
 from .multi_agent import _image_view, _tool_facts, _normalize_citations, _case_relevant
+from .context import pack
 from .citation import check_report
 from .trace import Trace
 
@@ -18,8 +19,7 @@ def run(question, kb, *, trace=None, cases=None, image_observations=None, timese
          "有图像或时序时分别引用 [IMG1] / [TS1]。涉及时序和阈值时调用对应工具；"
          "数值原样引用工具结果，不得编造。输出 Markdown。"},
         {"role": "user", "content": "问题：" + question + "\n图像：" +
-         json.dumps(_image_view(images), ensure_ascii=False) + "\n时序：" +
-         json.dumps(series, ensure_ascii=False)}
+         pack(_image_view(images)) + "\n时序：" + pack(series)}
     ]
     # Mock has canned role responses, not a fair single-agent baseline.
     if llm.detect_provider() == "mock":
@@ -38,6 +38,8 @@ def run(question, kb, *, trace=None, cases=None, image_observations=None, timese
                 state["evidence"].append({"doc": item})
     report = _normalize_citations(msgs[-1].get("content", "")) if msgs[-1]["role"] == "assistant" and not msgs[-1].get("tool_calls") else ""
     state["citation_check"] = check_report(report, state, _tool_facts(msgs))
+    if not report:
+        state["error"] = "single agent did not produce a final answer"
     state["report"] = report
     trace.log("single", "citation_check", **state["citation_check"])
     return {"state": state, "trace": trace, "trace_path": str(trace.save())}

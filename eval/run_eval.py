@@ -16,6 +16,9 @@ Nothing in eval/output is committed (see .gitignore).
 from __future__ import annotations
 
 import argparse
+import hashlib
+import platform
+import subprocess
 import json
 import sys
 import threading
@@ -119,7 +122,18 @@ def run_one(task: dict, kb, cases: CaseBase, tag: str, audit_enabled=True, archi
 
 def run_config(suites: list[str], workers: int) -> dict:
     """The settings this batch ran under, stored next to its scores."""
+    try:
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, stderr=subprocess.DEVNULL).strip()
+    except Exception:
+        revision = "unknown"
+    datasets = [ROOT / "knowledge" / "corpus.jsonl", ROOT / "knowledge" / "cases.jsonl", ROOT / "data" / "real" / "sccoos_scripps_2023_2024.csv", *sorted(TASKS_DIR.glob("*.jsonl"))]
     return {
+        "commit_sha": revision,
+        "dataset_sha256": {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in datasets},
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "embedding_provider": cfg.RETRIEVAL.embedding_provider,
+        "temperature": cfg.LLM.temperature,
         "provider": multi_agent.llm.detect_provider(),
         "model": multi_agent.llm.resolve_model(),
         "retrieval_mode": cfg.RETRIEVAL.mode,
@@ -142,6 +156,7 @@ def main():
     ap.add_argument("--no-return", action="store_true", help="disable audit send-back")
     ap.add_argument("--no-audit", action="store_true", help="skip audit node entirely")
     ap.add_argument("--architecture", choices=["single", "multi"], default="multi")
+    ap.add_argument("--require-execution", action="store_true", help="exit nonzero on runtime errors or missing model responses (not quality threshold)")
     args = ap.parse_args()
 
     cfg.ORCHESTRATOR.critic_allow_return = not args.no_return
@@ -199,6 +214,8 @@ def main():
                 with open(results_path, "a", encoding="utf-8") as fh:
                     fh.write(json.dumps(row, ensure_ascii=False) + "\n")
                 flag = "✓" if row["passed"] else f"✗({row['failure_category']})"
+                if row.get("error"):
+                    print(f"execution error {row['task_id']}: {row['error']}", flush=True)
                 print(f"[{done}/{len(tasks)}] {row['task_id']} {flag} "
                       f"score={row['score']} {row['latency_s']}s "
                       f"tokens={row['tokens']}", flush=True)
@@ -219,6 +236,8 @@ def main():
           f"wall={time.time() - t0:.0f}s  tokens={overall['total_tokens']}")
     print(f"results: {results_path}")
     print(f"summary: {outdir / 'summary.json'}")
+    if args.require_execution and any(r.get("error") or not r.get("report") or not r.get("tokens") for r in rows):
+        raise SystemExit("one or more tasks failed execution smoke checks")
 
 
 if __name__ == "__main__":

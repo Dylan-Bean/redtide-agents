@@ -303,7 +303,7 @@ def _chat_mock(messages, tools, cfg: LLM, temperature, max_tokens) -> LLMRespons
             docs = json.loads(messages[-1]["content"])
         except (json.JSONDecodeError, TypeError):
             pass
-        cites = [d.get("id") for d in docs if isinstance(d, dict)][:3] or ["KB001"]
+        cites = [d["id"] for d in docs if isinstance(d, dict) and d.get("id")][:3]
         note = {"summary": f"（mock {tag}）围绕「{question[:30]}」的要点已由知识库证据支持。",
                 "citations": cites, "confidence": 0.6}
         if tag == "动力分析":
@@ -334,8 +334,9 @@ def _chat_mock(messages, tools, cfg: LLM, temperature, max_tokens) -> LLMRespons
                                prompt_tokens=400, completion_tokens=30, provider="mock")
         # 第二轮：读完工具结果，做证据小结
         docs = json.loads(messages[-1]["content"]) if n_tool_results else []
-        titles = "；".join(d.get("title", "") for d in docs if isinstance(d, dict))
-        return LLMResponse(content=f"已检索 {len(docs)} 条证据：{titles}",
+        entries = [d for d in docs if isinstance(d, dict) and d.get("id")] if isinstance(docs, list) else []
+        titles = "；".join(f"{d.get('title', '')} [{d['id']}]" for d in entries)
+        return LLMResponse(content=f"（mock 检索演示）已检索 {len(entries)} 条证据：{titles}",
                            prompt_tokens=600, completion_tokens=80, provider="mock")
 
     if tag in ("证据审计", "审计批判"):
@@ -354,12 +355,13 @@ def _chat_mock(messages, tools, cfg: LLM, temperature, max_tokens) -> LLMRespons
                            prompt_tokens=700, completion_tokens=120, provider="mock")
 
     if tag == "报告撰写":
-        text_all = " ".join((m.get("content") or "") for m in messages)
-        doc_ids = list(dict.fromkeys(re.findall(r"\[KB\d+\]", text_all)))
+        user_text = next((m.get("content", "") for m in reversed(messages) if m.get("role") == "user"), "")
+        evidence_text = user_text.partition("知识库证据：\n")[2].partition("\n真实事件：")[0]
+        doc_ids = list(dict.fromkeys(re.findall(r"(?m)^\[KB\d+\]", evidence_text)))
         cites = "".join(doc_ids[:6])
         return LLMResponse(
             content=f"## 推演报告（mock）\n\n**问题**：{question}\n\n"
-                    f"**结论**：营养盐与水文条件的共同作用为主因（mock 示例结论，仅用于流程演示）。\n\n"
+                    f"**结论**：本次为 mock 流程演示，不生成实际科学结论。\n\n"
                     f"**证据与推理**：检索到 {len(doc_ids)} 条知识库证据 {cites}，"
                     f"其要点与问题相关，详见轨迹文件。\n\n"
                     f"**置信度与数据缺口**：内置教学语料有限，结论不代表真实科研判断。",
