@@ -15,17 +15,28 @@ from redtide import config as cfg
 from redtide import multi_agent, vision
 from redtide.kb import KnowledgeBase
 from redtide.series import analyze_series
+from redtide.memory import SessionMemory
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("question")
+    ap.add_argument("question", nargs="?")
+    ap.add_argument("--session", help="opt-in local session history")
+    ap.add_argument("--clear-session", action="store_true")
     ap.add_argument("--image", default="", help="optional microscopy image")
     ap.add_argument("--series", default="", help="optional monitoring CSV")
     ap.add_argument("--column", default="", help="numeric column to analyse")
     ap.add_argument("--threshold", type=float, default=None)
     ap.add_argument("--no-return", action="store_true", help="disable audit send-back")
     args = ap.parse_args()
+    memory = SessionMemory(args.session) if args.session else None
+    if args.clear_session:
+        if not memory:
+            ap.error("--clear-session requires --session")
+        memory.clear()
+        return
+    if not args.question:
+        ap.error("question required")
 
     cfg.ORCHESTRATOR.critic_allow_return = not args.no_return
     kb = KnowledgeBase(provider=cfg.RETRIEVAL.embedding_provider)
@@ -41,8 +52,13 @@ def main():
 
     result = multi_agent.run(args.question, kb, tag="multi_cli",
                              image_observations=image_obs,
-                             timeseries_observations=series_obs)
+                             timeseries_observations=series_obs,
+                             history_context=memory.context() if memory else "")
     state = result["state"]
+    if memory:
+        memory.append(state)
+    print("audit:", state.get("audit_status"))
+    print("citation check:", state.get("citation_check"))
     print("\n=== agent notes ===")
     for role, note in (state.get("agent_notes") or {}).items():
         print(f"[{role}] {note.get('summary', '')[:200]}")

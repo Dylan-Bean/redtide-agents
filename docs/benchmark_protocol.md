@@ -1,7 +1,7 @@
 # Reproducible evaluation protocol
 
 ## Evidence status
-The repository contains 40 knowledge records, 31 bulletin records, 105 weekly CSV records (excluding header and units row), 90 retrieval queries and 90 end-to-end tasks. Training script generates 180 train and 40 validation images. No original logged results for the reported 93.3% Recall@1, 0.954 MRR, +8pt hard subset, mAP50 0.819, or 90/90 DeepSeek score were available in the base revision. Treat these as unverified until the corresponding artifacts are exported. Do not mix old and new scores.
+The repository contains 40 knowledge records, 31 bulletin records, 105 weekly CSV records (excluding header and units row), 90 retrieval queries and 90 end-to-end tasks. Training script generates 180 train and 40 validation images. The [BM25 baseline](benchmarks/bm25.md) is verified by CI. Dense/hybrid, detector validation and real-provider end-to-end metrics should be published only with reproducible run artifacts. Do not mix results from different revisions.
 
 ## Reproduce
 Use a fixed commit, model identifier, embedding provider, hardware, temperature, top_k, task IDs and worker count. Record timestamps, run configuration and dataset hashes. Use one provider per process.

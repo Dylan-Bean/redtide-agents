@@ -24,6 +24,7 @@ from redtide import llm, multi_agent, vision
 from redtide.kb import KnowledgeBase
 from redtide.series import analyze_series
 from redtide.svg_art import SVGGenerationError, generate_report_svg
+from redtide.claim_review import review_claims
 
 SAMPLE_IMAGE = ROOT / "assets" / "samples" / "val_000.jpg"
 SAMPLE_SERIES = ROOT / "data" / "real" / "sccoos_scripps_2023_2024.csv"
@@ -218,6 +219,7 @@ if st.button("Run reasoning", type="primary"):
             "trace_id": result["trace"].run_id,
             "total_tokens": result["trace"].total_tokens,
         }
+        st.session_state["claim_review"] = None
         st.session_state["generated_svg"] = ""
         st.session_state["svg_generation_error"] = ""
         st.session_state["svg_question"] = state.get("question", question)
@@ -233,6 +235,15 @@ if last_result := st.session_state.get("last_result"):
         with st.expander("Evidence provenance & claim review candidates", expanded=True):
             st.json(state["citation_check"])
             st.caption("ID provenance and lexical triage only; semantic entailment is not certified.")
+            if provider != "mock" and st.button("Review cited claims with model"):
+                facts = []
+                for note in state.get("agent_notes", {}).values():
+                    for fact in note.get("tool_facts", []) or []:
+                        if fact not in facts:
+                            facts.append(fact)
+                st.session_state["claim_review"] = review_claims(state.get("report", ""), state, facts)
+            if st.session_state.get("claim_review"):
+                st.json(st.session_state["claim_review"])
 
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("KB evidence", f"{len(state.get('evidence', []))} docs")

@@ -4,7 +4,7 @@ from redtide import config as cfg
 from redtide.kb import KnowledgeBase
 from redtide.citation import check_report
 
-class PortfolioRegressionTests(unittest.TestCase):
+class ReliabilityRegressionTests(unittest.TestCase):
     def test_bm25_never_calls_dense(self):
         kb = KnowledgeBase()
         with patch.object(kb, "_vector_ranking", side_effect=AssertionError("dense called")):
@@ -52,3 +52,37 @@ class PortfolioRegressionTests(unittest.TestCase):
         self.assertEqual(state["round"], 2)
         self.assertEqual(state["audit_status"], "insufficient")
         self.assertFalse(state["ready"])
+
+    def test_context_pack_valid_and_bounded(self):
+        import json
+        from redtide.context import pack
+        value = pack([{"a": "x" * 200}, {"b": "short"}], 100)
+        self.assertLessEqual(len(value), 100)
+        self.assertEqual(json.loads(value)["omitted"], 1)
+
+    def test_local_memory_opt_in(self):
+        import tempfile
+        from pathlib import Path
+        from redtide.memory import SessionMemory
+        with tempfile.TemporaryDirectory() as directory:
+            m = SessionMemory("test", Path(directory))
+            self.assertEqual(m.load(), [])
+            m.append({"question": "test", "report": "report"})
+            self.assertEqual(m.load()[0]["question"], "test")
+            m.clear()
+            self.assertEqual(m.load(), [])
+            with self.assertRaises(ValueError):
+                SessionMemory("../bad", Path(directory))
+
+    def test_unlisted_tool_not_executed(self):
+        from redtide import llm
+        from redtide.loop import run_tool_loop
+        responses = [llm.LLMResponse(tool_calls=[llm.ToolCall(id="1", name="bad", arguments={})]), llm.LLMResponse(content="done")]
+        with patch.object(llm, "chat", side_effect=responses):
+            _, results = run_tool_loop([], [], lambda *_: self.fail("unauthorized call"))
+        self.assertEqual(results[0]["error"], "tool_not_allowed")
+
+    def test_mock_claim_review_disabled(self):
+        from redtide.claim_review import review_claims
+        with patch.object(cfg.LLM, "provider", "mock"):
+            self.assertEqual(review_claims("x [KB001]", {})["status"], "unavailable_in_mock")

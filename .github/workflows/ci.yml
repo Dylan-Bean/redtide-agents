@@ -19,6 +19,10 @@ jobs:
       - run: python -m compileall -q redtide eval app scripts tests
       - run: python -m unittest discover -s tests -v
       - run: python eval/retrieval_eval.py --modes bm25 --top-k 5
+      - run: python scripts/07_multi_agent_demo.py '为什么暴雨后一周容易发生赤潮？'
+      - run: python eval/run_eval.py --suite core --limit 1 --workers 1 --tag smoke_multi
+      - run: python eval/run_eval.py --suite core --limit 1 --workers 1 --tag smoke_single --architecture single
+      - run: python eval/compare.py smoke_multi smoke_single
       - uses: actions/upload-artifact@v4
         with:
           name: offline-bm25-retrieval
