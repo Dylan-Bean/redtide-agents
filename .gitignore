@@ -34,3 +34,5 @@ docs_plan_*.txt
 weights/
 
 sessions/
+
+knowledge/expanded.jsonl

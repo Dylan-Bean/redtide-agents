@@ -21,6 +21,7 @@ from redtide.memory import SessionMemory
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("question", nargs="?")
+    ap.add_argument("--scope", choices=["auto", "general", "event", "observation", "forecast"], default="auto")
     ap.add_argument("--session", help="opt-in local session history")
     ap.add_argument("--clear-session", action="store_true")
     ap.add_argument("--image", default="", help="optional microscopy image")
@@ -53,7 +54,7 @@ def main():
     result = multi_agent.run(args.question, kb, tag="multi_cli",
                              image_observations=image_obs,
                              timeseries_observations=series_obs,
-                             history_context=memory.context() if memory else "")
+                             history_context=memory.context() if memory else "", task_scope=args.scope)
     state = result["state"]
     if memory:
         memory.append(state)

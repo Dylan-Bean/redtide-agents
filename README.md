@@ -5,12 +5,14 @@ mechanism reasoning. A deterministic supervisor coordinates **six LLM agents**
 — hypothesis, three tool-using domain experts, evidence audit and report
 writer — evidence flows through **three channels** — a curated knowledge base,
 documented real events, and measured multimodal data (microscopy images +
-monitoring time series) — and every claim in the final report must carry a
-citation.
+monitoring time series) — with explicit distinction between retrieved evidence, general scientific reasoning, and unresolved hypotheses.
 
 **LangGraph · function calling · hybrid RAG · YOLO · real bulletins · evaluation & failure attribution**
 
 ## Getting started
+
+- [Portable agent skill](skills/redtide/SKILL.md)
+- [Domain reasoning and data expansion](docs/domain_reasoning.md)
 
 - [Local usage and deployment guide](docs/usage.md)
 - [Evaluation protocol and evidence status](docs/benchmark_protocol.md)
@@ -18,25 +20,9 @@ citation.
 
 ## Architecture
 
-```mermaid
-flowchart TB
-    Q[Question + optional image / CSV] --> H[Hypothesis Agent<br/>2-3 competing hypotheses]
-    H --> S{{Supervisor<br/>deterministic, auditable routing}}
-    S -->|parallel fan-out| P[① Physical Dynamics Agent<br/>tide / front / mixing / retention]
-    S -->|parallel fan-out| E[② Ecological State Agent<br/>species / phase / image + series]
-    P --> S
-    E --> S
-    S --> C[③ Causal Reasoning Agent<br/>cause→effect edges / confounders]
-    C --> S
-    S --> A[④ Evidence Audit Agent<br/>per-hypothesis verdicts<br/>cross-agent consistency]
-    A -->|insufficient: send one expert back| S
-    A -->|ready| R[Report Writer<br/>KB / CASE / IMG / TS citations]
-    K[(Knowledge base<br/>40 mechanism entries)] -.-> P & E & C
-    X[(Real events<br/>31 bulletin records)] -.-> E & C
-    I[[YOLO / OpenCV<br/>image observation]] -.-> E
-    T[[Deterministic series tool<br/>peak / trend / changepoint]] -.-> E
-    J[Trajectory JSONL] -.-> S & P & E & C & A & R
-```
+![Architecture overview](docs/architecture.svg)
+
+The diagram presents logical execution order; the supervisor schedules the expert nodes, merges their state, and may request one additional evidence round. Tools and trace logging are cross-cutting services.
 
 The supervisor uses deterministic routing for a given graph state; LLM audit decisions can vary between runs. The trajectory records the actual route. The first evidence round runs
 `physical` and `ecological` **concurrently** as separate LangGraph tasks

@@ -160,6 +160,7 @@ class KnowledgeBase:
             e = self.entries[int(i)]
             out.append({"id": e["id"], "title": e["title"], "abstract": e["abstract"],
                         "keywords": e["keywords"], "category": e["category"],
+                        **{k: e[k] for k in ("source_url", "license", "authors", "year", "source_type") if k in e},
                         **detail[i]})
         return out
 
