@@ -13,6 +13,7 @@ monitoring time series) — with explicit distinction between retrieved evidence
 
 - [Portable agent skill](skills/redtide/SKILL.md)
 - [Domain reasoning and data expansion](docs/domain_reasoning.md)
+- [400-record candidate corpus ingestion run](https://github.com/Dylan-Bean/redtide-agents/actions/runs/48835395530)
 
 - [Local usage and deployment guide](docs/usage.md)
 - [Evaluation protocol and evidence status](docs/benchmark_protocol.md)
@@ -22,7 +23,7 @@ monitoring time series) — with explicit distinction between retrieved evidence
 
 ![Architecture overview](docs/architecture.svg)
 
-The diagram presents logical execution order; the supervisor schedules the expert nodes, merges their state, and may request one additional evidence round. Tools and trace logging are cross-cutting services.
+General text-only questions can use a direct evidence-assisted LLM path (auto workflow); event, observation and forecast tasks use the full graph. The diagram presents logical execution order; the supervisor schedules the expert nodes, merges their state, and may request one additional evidence round. Tools and trace logging are cross-cutting services.
 
 The supervisor uses deterministic routing for a given graph state; LLM audit decisions can vary between runs. The trajectory records the actual route. The first evidence round runs
 `physical` and `ecological` **concurrently** as separate LangGraph tasks

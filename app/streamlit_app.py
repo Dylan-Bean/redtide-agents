@@ -25,6 +25,7 @@ from redtide.kb import KnowledgeBase
 from redtide.series import analyze_series
 from redtide.svg_art import SVGGenerationError, generate_report_svg
 from redtide.claim_review import review_claims
+from redtide import workflow
 
 SAMPLE_IMAGE = ROOT / "assets" / "samples" / "val_000.jpg"
 SAMPLE_SERIES = ROOT / "data" / "real" / "sccoos_scripps_2023_2024.csv"
@@ -78,6 +79,7 @@ with st.sidebar:
         st.info("Mock mode illustrates routing only; it does not measure LLM quality.")
 
     st.header("Retrieval")
+    workflow_mode = st.selectbox("Workflow", ["auto", "multi"], help="Auto uses a direct evidence-assisted path for general questions; multi runs the full graph.")
     task_scope = st.selectbox("Task scope", ["auto", "general", "event", "observation", "forecast"], help="General knowledge vs specific observations or forecast assistance")
     cfg.RETRIEVAL.mode = st.selectbox(
         "Mode", ["hybrid", "vector", "bm25"],
@@ -207,8 +209,8 @@ if st.button("Run reasoning", type="primary"):
         st.warning("Please enter a question")
     else:
         with st.status("Reasoning in progress…", expanded=True) as status:
-            st.write("Supervisor → 动力分析 ∥ 生态识别 → 因果推理 → 证据审计 → 报告…")
-            result = multi_agent.run(question, get_kb(), tag="multi",
+            st.write("Selecting task scope and reasoning workflow…")
+            result = workflow.run(question, get_kb(), tag="ui", workflow=workflow_mode,
                                      image_observations=image_obs,
                                      timeseries_observations=series_obs, task_scope=task_scope)
             status.update(label="Reasoning complete", state="complete", expanded=False)
@@ -231,7 +233,7 @@ if last_result := st.session_state.get("last_result"):
     if state.get("error"):
         st.error(f"Run failed: {state['error']}")
     st.markdown(state.get("report") or "(no report output)")
-    st.caption(f"Task scope: {state.get('task_scope', 'unknown')} · Audit status: {state.get('audit_status', 'unknown')}")
+    st.caption(f"Workflow: {state.get('workflow', 'unknown')} · Task scope: {state.get('task_scope', 'unknown')} · Audit status: {state.get('audit_status', 'unknown')}")
     if state.get("citation_check"):
         with st.expander("Evidence provenance & claim review candidates", expanded=True):
             st.json(state["citation_check"])

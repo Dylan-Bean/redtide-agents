@@ -82,13 +82,13 @@ def case_search(query: str = "", year: int | None = None, sea_area: str = "",
 
 
 @mcp.tool()
-def reason_about_hab(question: str, scope: str = "auto") -> str:
-    """Run the full multi-agent reasoning workflow for a general or event-specific question.
+def reason_about_hab(question: str, scope: str = "auto", workflow: str = "auto") -> str:
+    """Run task-aware domain reasoning; select workflow=multi for the full graph.
     No live observations are implied. Uses the configured LLM provider."""
-    from redtide.multi_agent import run
-    state = run(question, kb, task_scope=scope)["state"]
+    from redtide.workflow import run
+    state = run(question, kb, task_scope=scope, workflow=workflow)["state"]
     return json.dumps({"report": state.get("report"), "audit_status": state.get("audit_status"),
-                       "task_scope": state.get("task_scope"), "citation_check": state.get("citation_check")}, ensure_ascii=False)
+                       "workflow": state.get("workflow"), "task_scope": state.get("task_scope"), "citation_check": state.get("citation_check")}, ensure_ascii=False)
 
 
 if __name__ == "__main__":

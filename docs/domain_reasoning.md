@@ -32,3 +32,8 @@ Copy skills/redtide into the supported client's skills directory. Configure the 
 ## Synthetic query expansion
 
 With a configured real LLM, `python scripts/12_generate_queries.py --limit 10` creates a separate draft list of bilingual questions grounded in existing document titles/abstracts. These are retrieval-query candidates, not independent validation labels or facts, and must be reviewed before use. They are intentionally excluded from the evidence corpus.
+
+## Adaptive reasoning
+The CLI and Streamlit default to auto workflow selection. General text-only questions use a direct LLM answer with bounded multi-query retrieval; Chinese/English query variants are model-generated retrieval aids. Event-specific questions, uploaded observations and forecast assistance run the full multi-agent graph. Use `--workflow multi` to inspect the complete graph for a general question. The direct path has audit status not_run, not passed. It is not a validated improvement in answer quality until benchmarked.
+
+The open literature ingestion workflow produced 400 candidate records (40 original teaching entries plus 360 source-linked abstracts); see [run and artifact](https://github.com/Dylan-Bean/redtide-agents/actions/runs/48835395530). These records are generated separately from the baseline corpus. Download the artifact or run the importer. Review topic relevance and source licenses before redistribution.
