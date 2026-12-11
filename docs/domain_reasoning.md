@@ -24,3 +24,11 @@ Local BGE weights are downloaded from Hugging Face Hub on first use. The anonymo
 
 ## Skill
 Copy skills/redtide into the supported client's skills directory. Configure the MCP server separately using its documented stdio configuration. A skill supplies instructions; it does not itself run the graph or connect live hardware.
+
+## Historical monitoring replay
+
+`python scripts/11_replay_monitoring.py --threshold 20` reads the bundled SCCOOS series in time order and emits JSONL observation/anomaly events. The threshold is a user-selected illustrative trigger, not a validated HAB threshold. The source lacks reliable availability timestamps, so this replay is descriptive only and must not be used to evaluate forecast skill. Real-time integration needs ingestion adapters and actual arrival timestamps.
+
+## Synthetic query expansion
+
+With a configured real LLM, `python scripts/12_generate_queries.py --limit 10` creates a separate draft list of bilingual questions grounded in existing document titles/abstracts. These are retrieval-query candidates, not independent validation labels or facts, and must be reviewed before use. They are intentionally excluded from the evidence corpus.

@@ -78,6 +78,7 @@ with st.sidebar:
         st.info("Mock mode illustrates routing only; it does not measure LLM quality.")
 
     st.header("Retrieval")
+    task_scope = st.selectbox("Task scope", ["auto", "general", "event", "observation", "forecast"], help="General knowledge vs specific observations or forecast assistance")
     cfg.RETRIEVAL.mode = st.selectbox(
         "Mode", ["hybrid", "vector", "bm25"],
         index=["hybrid", "vector", "bm25"].index(cfg.RETRIEVAL.mode),
@@ -209,7 +210,7 @@ if st.button("Run reasoning", type="primary"):
             st.write("Supervisor → 动力分析 ∥ 生态识别 → 因果推理 → 证据审计 → 报告…")
             result = multi_agent.run(question, get_kb(), tag="multi",
                                      image_observations=image_obs,
-                                     timeseries_observations=series_obs)
+                                     timeseries_observations=series_obs, task_scope=task_scope)
             status.update(label="Reasoning complete", state="complete", expanded=False)
 
         state = result["state"]
@@ -230,7 +231,7 @@ if last_result := st.session_state.get("last_result"):
     if state.get("error"):
         st.error(f"Run failed: {state['error']}")
     st.markdown(state.get("report") or "(no report output)")
-    st.caption(f"Audit status: {state.get('audit_status', 'unknown')}")
+    st.caption(f"Task scope: {state.get('task_scope', 'unknown')} · Audit status: {state.get('audit_status', 'unknown')}")
     if state.get("citation_check"):
         with st.expander("Evidence provenance & claim review candidates", expanded=True):
             st.json(state["citation_check"])

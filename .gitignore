@@ -36,3 +36,5 @@ weights/
 sessions/
 
 knowledge/expanded.jsonl
+
+knowledge/query_candidates.jsonl
