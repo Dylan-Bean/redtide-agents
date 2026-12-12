@@ -62,7 +62,7 @@ def afcd_records(query, raw):
         place, species = fields.get("location",""),fields.get("species","")
         if not place or not species:
             continue
-        day = fields.get("date","")
+        day = fields.get("date of report") or fields.get("date","")
         for fmt in ("%d/%m/%Y","%Y-%m-%d","%Y/%m/%d","%d-%m-%Y","%d %b %Y","%d.%m.%Y"):
             try:
                 day = datetime.strptime(day,fmt).date().isoformat()
@@ -71,9 +71,10 @@ def afcd_records(query, raw):
                 continue
         else:
             continue
-        if day not in query or place.casefold() not in query.casefold():
+        places = [p.strip() for p in place.split(",") if len(p.strip()) > 2]
+        if day not in query or not any(p.casefold() in query.casefold() for p in places):
             continue
-        records.append(f"{day} | {place} | {species}")
+        records.append(f"Report date {day} | {place} | {species}")
     return records
 
 

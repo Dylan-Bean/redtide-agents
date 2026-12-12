@@ -212,7 +212,7 @@ def _ask_expert(role: str, state: MAState, kb, cases, trace):
     prior = state.get("agent_notes", {})
     image_obs = state.get("image_observations", [])
     series_obs = state.get("timeseries_observations", [])
-    include_cases = _case_relevant(question)
+    include_cases = state.get("task_scope") == "event" or _case_relevant(question)
 
     scope = state.get("task_scope", "event")
     user = [f"问题：{question}", scope_instruction(scope),

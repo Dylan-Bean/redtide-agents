@@ -51,9 +51,12 @@ jobs:
           from redtide.web_sources import get, afcd_records
           try:
               raw=get("https://redtide.afcd.gov.hk/data/RTMS_ob_RTLE.csv").content
-              print("AFCD CSV",raw[:350],len(raw))
           except Exception as exc:
               print("AFCD unavailable",type(exc).__name__)
+          else:
+              records=afcd_records("Hong Kong Clear Water Bay 1975-08-06",raw)
+              print("AFCD total CSV lines",len(raw.splitlines()),"matched",records)
+              assert records and 'Noctiluca' in records[0]
           from redtide.kb import KnowledgeBase
           from sentence_transformers import SentenceTransformer
           kb=KnowledgeBase()

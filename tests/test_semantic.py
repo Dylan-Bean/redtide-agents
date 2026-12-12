@@ -37,3 +37,8 @@ class Routes(unittest.TestCase):
         self.assertFalse(web_sources.afcd_records("2026-12-11 Deep Bay",sample))
         self.assertFalse(web_sources.afcd_records("2026-12-12 Mirs Bay",sample))
         self.assertEqual(len(web_sources.afcd_records("2026-12-12 deep bay",sample)),1)
+
+    def test_afcd_historical_csv_schema(self):
+        data = b'Red Tide Sighting No.,Date of Report,Date of Dissipation,Group,Species,Location,Latitude,Longitude,Coordinate System\r\n1975S0001,1975-08-06,1975-08-11,Dinoflagellates,Noctiluca scintillans,"Hap Mun Bay, Clear Water Bay, Silverstrand Bay",22.28,114.29,WGS84'
+        self.assertEqual(len(web_sources.afcd_records("1975-08-06 Clear Water Bay",data)),1)
+        self.assertFalse(web_sources.afcd_records("1975-08-11 Clear Water Bay",data))
