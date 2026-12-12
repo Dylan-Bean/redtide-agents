@@ -31,3 +31,9 @@ class Routes(unittest.TestCase):
         self.assertFalse(docs[0]["verified_observation"])
         self.assertTrue(check_report("fact [WEB1]",{"web_evidence":docs})["provenance_ok"])
         self.assertFalse(check_report("fact [WEB2]",{"web_evidence":docs})["provenance_ok"])
+
+    def test_no_cross_site_or_date_promotion(self):
+        sample=b"Date,Species,Location\n12/12/2026,Example,Deep Bay\n"
+        self.assertFalse(web_sources.afcd_records("2026-12-11 Deep Bay",sample))
+        self.assertFalse(web_sources.afcd_records("2026-12-12 Mirs Bay",sample))
+        self.assertEqual(len(web_sources.afcd_records("2026-12-12 deep bay",sample)),1)

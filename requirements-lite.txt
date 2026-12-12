@@ -7,4 +7,3 @@ scipy>=1.11
 streamlit>=1.40
 mcp>=1.19,<2
 pydantic>=2.11,<2.13
-pypdf>=5

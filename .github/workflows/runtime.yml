@@ -46,8 +46,14 @@ jobs:
           echo '943d296f16827a0d9ad390e4353e75b19868312f9036bf378290ce047c7b83b2  models/real_microscopy.pt' | sha256sum -c -
           echo 'e19032fea5d44607a7139bdad2a363db5241fb8d27d9abeb6942f239828c662a  knowledge/expanded.jsonl' | sha256sum -c -
           pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy sentence-transformers python-dotenv
+          pip install numpy sentence-transformers python-dotenv httpx
           python - <<'PY'
+          from redtide.web_sources import get, afcd_records
+          try:
+              raw=get("https://redtide.afcd.gov.hk/data/RTMS_ob_RTLE.csv").content
+              print("AFCD CSV",raw[:350],len(raw))
+          except Exception as exc:
+              print("AFCD unavailable",type(exc).__name__)
           from redtide.kb import KnowledgeBase
           from sentence_transformers import SentenceTransformer
           kb=KnowledgeBase()

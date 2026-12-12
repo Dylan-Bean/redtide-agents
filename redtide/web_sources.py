@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import html
+import csv
 import io
 import os
 import re
@@ -53,19 +54,44 @@ def news(query):
                  kind="news_lead") for x in ET.fromstring(data).findall(".//item")[:4]]
 
 
+def afcd_records(query, raw):
+    """An exact sighting can support presence only, never toxicity or cause."""
+    records = []
+    for row in csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))):
+        fields = {k.lower().strip(): clean(v) for k,v in row.items() if k}
+        place, species = fields.get("location",""),fields.get("species","")
+        if not place or not species:
+            continue
+        day = fields.get("date","")
+        for fmt in ("%d/%m/%Y","%Y-%m-%d","%Y/%m/%d","%d-%m-%Y","%d %b %Y","%d.%m.%Y"):
+            try:
+                day = datetime.strptime(day,fmt).date().isoformat()
+                break
+            except ValueError:
+                continue
+        else:
+            continue
+        if day not in query or place.casefold() not in query.casefold():
+            continue
+        records.append(f"{day} | {place} | {species}")
+    return records
+
+
 def official(query):
-    if not re.search("香港|深圳湾|后海湾|后海灣|香港仔|大鹏湾|Hong Kong|Deep Bay|Shenzhen Bay",query,re.I):
+    if not re.search("香港|深圳湾|后海湾|后海灣|大鹏湾|Hong Kong|Deep Bay|Shenzhen Bay|Mirs Bay",query,re.I):
         return []
-    from pypdf import PdfReader
-    url = "https://www.afcd.gov.hk/data/Update_of_Red_Tide_Situation.pdf"
+    url = "https://redtide.afcd.gov.hk/data/RTMS_ob_RTLE.csv"
     data = get(url).content
-    if not data.startswith(b"%PDF") or len(data)>5000000:
+    if len(data)>5000000:
         return []
-    body = " ".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(data)).pages[:2])
-    if not body.strip():
+    translated = re.sub("深圳湾|后海湾|后海灣|Shenzhen Bay","Deep Bay",query,flags=re.I)
+    translated = translated.replace("大鹏湾","Mirs Bay")
+    records = afcd_records(translated,data)
+    if not records:
         return []
-    return [dict(title="AFCD · Update of Red Tide Situation (Hong Kong waters)",url=url,
-                 snippet=clean(body)[:1600],kind="official_bulletin",published=None)]
+    return [dict(title="AFCD · Hong Kong red tide sightings",url=url,
+                 snippet="Hong Kong waters only. Sighting, not cause or toxicity. " + "; ".join(records)[:1000],
+                 kind="official_sighting",published=None)]
 
 
 def search(query, trace, *, event=False, now=None):
@@ -86,7 +112,7 @@ def search(query, trace, *, event=False, now=None):
                         continue
                     seen.add(url)
                     rows.append(dict(item,id=f"WEB{len(rows)+1}",retrieved=str(today),
-                                     verified_observation=False))
+                                     verified_observation=fn is official and item.get("kind")=="official_sighting"))
             except Exception as exc:
                 trace.log("web","lookup_error",source=getattr(fn,"__name__","source"),error=type(exc).__name__)
     return rows
