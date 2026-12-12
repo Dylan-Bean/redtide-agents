@@ -20,15 +20,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from mcp.server.fastmcp import FastMCP   # noqa: E402
 
+from redtide.config import RETRIEVAL
 from redtide.kb import KnowledgeBase     # noqa: E402
 from redtide.tools import make_executor  # noqa: E402
 
-kb = KnowledgeBase()
+kb = KnowledgeBase(provider=RETRIEVAL.embedding_provider)
 kb.ensure()
 # 预热：在主线程先跑一次嵌入，提前初始化 CUDA 上下文。
 # 否则首个 tools/call 在 anyio 工作线程里首次初始化 CUDA，
 # Windows 上（torch 2.x）可能死锁——这是本机踩过的真实坑。
-kb.embedder.embed_query("预热")
+if RETRIEVAL.mode != "bm25":
+    kb.embedder.embed_query("预热")
 
 executor = make_executor(kb)
 
@@ -77,6 +79,19 @@ def case_search(query: str = "", year: int | None = None, sea_area: str = "",
     if species:
         args["species"] = species
     return executor("case_search", args)
+
+
+@mcp.tool()
+def reason_about_hab(question: str, scope: str = "auto", workflow: str = "auto") -> str:
+    """Run task-aware domain reasoning; select workflow=multi for the full graph.
+    No live observations are implied. Uses the configured LLM provider."""
+    from redtide.workflow import run
+    result = run(question, kb, task_scope=scope, workflow=workflow)
+    state = result["state"]
+    return json.dumps({"trace_id": result["trace"].run_id, "error": state.get("error"),
+                       "missing_evidence": state.get("missing_evidence", []),
+                       "report": state.get("report"), "audit_status": state.get("audit_status"),
+                       "workflow": state.get("workflow"), "task_scope": state.get("task_scope"), "citation_check": state.get("citation_check")}, ensure_ascii=False)
 
 
 if __name__ == "__main__":

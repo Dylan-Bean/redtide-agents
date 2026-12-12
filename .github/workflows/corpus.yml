@@ -1,0 +1,26 @@
+name: Open literature corpus
+on:
+  push:
+    branches: [fix/domain-reasoning]
+    paths:
+      - 'scripts/10_expand_corpus.py'
+      - '.github/workflows/corpus.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/10_expand_corpus.py --target 400
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: expanded-corpus-candidate
+          path: knowledge/expanded.jsonl
+          if-no-files-found: warn

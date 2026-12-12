@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from redtide import config as cfg
-from redtide import multi_agent, vision
+from redtide import workflow, vision
 from redtide.kb import KnowledgeBase
 from redtide.series import analyze_series
 from redtide.memory import SessionMemory
@@ -21,6 +21,8 @@ from redtide.memory import SessionMemory
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("question", nargs="?")
+    ap.add_argument("--workflow", choices=["auto", "multi"], default="auto")
+    ap.add_argument("--scope", choices=["auto", "general", "event", "observation", "forecast"], default="auto")
     ap.add_argument("--session", help="opt-in local session history")
     ap.add_argument("--clear-session", action="store_true")
     ap.add_argument("--image", default="", help="optional microscopy image")
@@ -50,13 +52,14 @@ def main():
         series_obs = [analyze_series(args.series, args.column or None, args.threshold)]
         print("series:", series_obs[0]["summary"])
 
-    result = multi_agent.run(args.question, kb, tag="multi_cli",
+    result = workflow.run(args.question, kb, tag="cli", workflow=args.workflow,
                              image_observations=image_obs,
                              timeseries_observations=series_obs,
-                             history_context=memory.context() if memory else "")
+                             history_context=memory.context() if memory else "", task_scope=args.scope)
     state = result["state"]
     if memory:
         memory.append(state)
+    print("workflow:", state.get("workflow"), "scope:", state.get("task_scope"))
     print("audit:", state.get("audit_status"))
     print("citation check:", state.get("citation_check"))
     print("\n=== agent notes ===")
