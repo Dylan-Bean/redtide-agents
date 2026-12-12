@@ -47,13 +47,13 @@ jobs:
                   results = papers('harmful algal blooms')
                   break
               except (httpx.TimeoutException, httpx.NetworkError, httpx.HTTPStatusError) as error:
-                  print("Europe PMC", type(error).__name__, "attempt", attempt+1, flush=True)
+                  print("Literature lookup", type(error).__name__, "attempt", attempt+1, flush=True)
                   if attempt == 2 or (isinstance(error,httpx.HTTPStatusError)
                                      and error.response.status_code < 500 and error.response.status_code != 429):
                       raise
                   sleep(2**(attempt+1))
-          assert any(item["kind"] == "literature" and item["snippet"] for item in results)
-          print("Retrieved literature", [r["url"] for r in results])
+          assert any(item["kind"] == "literature" and item["snippet"] and item["url"].startswith("https://") for item in results)
+          print("Retrieved literature", [(r["provider"],r["url"]) for r in results])
           PY
       - if: always()
         run: |

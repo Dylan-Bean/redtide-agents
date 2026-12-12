@@ -27,11 +27,32 @@ def papers(query):
     terms = re.findall(r"[A-Za-z][A-Za-z-]{2,}", expand(query))[:8]
     if not terms:
         return []
-    data = get("https://www.ebi.ac.uk/europepmc/webservices/rest/search",
-               query=" ".join(terms),format="json",pageSize=4,resultType="core").json()
-    return [dict(title=clean(r["title"]),url="https://europepmc.org/article/"+r["source"]+"/"+r["id"],
-                 snippet=clean(r.get("abstractText"))[:1000],published=r.get("firstPublicationDate"),
-                 kind="literature") for r in data["resultList"]["result"] if r.get("abstractText")]
+    phrase = " ".join(terms)
+    try:
+        data = get("https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+                   query=phrase,format="json",pageSize=4,resultType="core").json()
+        hits = [dict(title=clean(r["title"]),url="https://europepmc.org/article/"+r["source"]+"/"+r["id"],
+                     snippet=clean(r.get("abstractText"))[:1000],published=r.get("firstPublicationDate"),
+                     kind="literature",provider="Europe PMC")
+                for r in data["resultList"]["result"] if r.get("abstractText")]
+        if hits:
+            return hits
+    except (httpx.HTTPError, ValueError, KeyError):
+        pass
+    # Crossref has separate infrastructure. Only return actual abstracts with DOI metadata.
+    data = get("https://api.crossref.org/works", **{
+        "query.title": phrase, "filter": "has-abstract:true,type:journal-article",
+        "select": "DOI,title,abstract,published", "rows": 4}).json()
+    hits = []
+    for item in data["message"]["items"]:
+        abstract = clean(item.get("abstract"))
+        if not abstract or not item.get("title") or not item.get("DOI"):
+            continue
+        date = item.get("published", {}).get("date-parts", [[]])[0]
+        hits.append(dict(title=clean(item["title"][0]),url="https://doi.org/"+item["DOI"],
+                         snippet=abstract[:1000],published="-".join(map(str,date)),
+                         kind="literature",provider="Crossref"))
+    return hits
 
 
 def public_search(query):

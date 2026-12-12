@@ -42,3 +42,17 @@ class Routes(unittest.TestCase):
         data = b'Red Tide Sighting No.,Date of Report,Date of Dissipation,Group,Species,Location,Latitude,Longitude,Coordinate System\r\n1975S0001,1975-08-06,1975-08-11,Dinoflagellates,Noctiluca scintillans,"Hap Mun Bay, Clear Water Bay, Silverstrand Bay",22.28,114.29,WGS84'
         self.assertEqual(len(web_sources.afcd_records("1975-08-06 Clear Water Bay",data)),1)
         self.assertFalse(web_sources.afcd_records("1975-08-11 Clear Water Bay",data))
+
+    def test_literature_timeout_uses_only_sourced_abstracts(self):
+        import httpx
+        from unittest.mock import Mock
+        response = Mock()
+        response.json.return_value = {"message":{"items":[
+            {"DOI":"10.0000/test", "title":["Bloom"], "abstract":"<p>Field survey</p>"},
+            {"title":["No abstract"], "DOI":"10.0000/other"}]}}
+        with patch.object(web_sources,"get",side_effect=[httpx.ReadTimeout("test"),response]):
+            hits = web_sources.papers("harmful algal blooms")
+        self.assertEqual(len(hits),1)
+        self.assertEqual(hits[0]["provider"],"Crossref")
+        self.assertEqual(hits[0]["snippet"],"Field survey")
+        self.assertEqual(hits[0]["url"],"https://doi.org/10.0000/test")
