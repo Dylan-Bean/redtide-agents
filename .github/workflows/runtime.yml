@@ -1,0 +1,82 @@
+name: Assemble RedTide
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/domain-reasoning]
+    paths: ['.github/workflows/runtime.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LLM_PROVIDER: mock
+      RETRIEVAL_MODE: hybrid
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          mkdir runtime
+          git archive HEAD | tar -x -C runtime
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48999702629
+          artifact-ids: 16627532100
+          merge-multiple: true
+          path: runtime
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48999627695
+          artifact-ids: 16627169537
+          merge-multiple: true
+          path: vision
+      - run: |
+          set -eu
+          cp "$(find vision -name real_microscopy.pt -print -quit)" runtime/models/
+          cd runtime
+          echo '943d296f16827a0d9ad390e4353e75b19868312f9036bf378290ce047c7b83b2  models/real_microscopy.pt' | sha256sum -c -
+          echo 'e19032fea5d44607a7139bdad2a363db5241fb8d27d9abeb6942f239828c662a  knowledge/expanded.jsonl' | sha256sum -c -
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install numpy sentence-transformers python-dotenv httpx
+          python - <<'PY'
+          from redtide.web_sources import get, afcd_records
+          try:
+              raw=get("https://redtide.afcd.gov.hk/data/RTMS_ob_RTLE.csv").content
+          except Exception as exc:
+              print("AFCD unavailable",type(exc).__name__)
+          else:
+              records=afcd_records("Hong Kong Clear Water Bay 1975-08-06",raw)
+              print("AFCD total CSV lines",len(raw.splitlines()),"matched",records)
+              assert records and 'Noctiluca' in records[0]
+          from redtide.kb import KnowledgeBase
+          from sentence_transformers import SentenceTransformer
+          kb=KnowledgeBase()
+          print(kb.stats())
+          assert len(kb.entries)==400 and kb.index_file.is_file()
+          print('loaded cached index',kb.index_file,kb.matrix.shape)
+          model=SentenceTransformer('BAAI/bge-small-zh-v1.5')
+          model.save_pretrained('knowledge/index/bge-small-zh-v1.5',safe_serialization=True)
+          for q in ['为什么暴雨后容易发生赤潮？','coastal runoff and red tides']:
+              hits=kb.search(q)
+              assert hits and all('fused_score' in d for d in hits)
+              print(q, [d['id'] for d in hits])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RedTide-ready
+          path: |
+            runtime/
+            !runtime/**/__pycache__/
+            !runtime/eval/output/
+            !runtime/knowledge/index/emb_cache*
+          compression-level: 1
+          if-no-files-found: error

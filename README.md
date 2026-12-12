@@ -1,16 +1,29 @@
-# Red Tide Multi-Agent Reasoning 🌊
+# RedTide · Marine ecosystem assistant
 
-A complete, runnable multi-agent system for harmful-algal-bloom (red tide)
-mechanism reasoning. A deterministic supervisor coordinates **six LLM agents**
-— hypothesis, three tool-using domain experts, evidence audit and report
-writer — evidence flows through **three channels** — a curated knowledge base,
-documented real events, and measured multimodal data (microscopy images +
-monitoring time series) — and every claim in the final report must carry a
-citation.
+The semantic Router selects everyday conversation, Direct RAG or a supervised investigation. The LLM supplies the reasoning. The harness prepares evidence, limits retries, records traces and restores interrupted work. The optional [low-rank classifier](docs/lora.md) adapts task selection on a small Qwen model. It leaves the answering model unchanged.
 
-**LangGraph · function calling · hybrid RAG · YOLO · real bulletins · evaluation & failure attribution**
+- [Bilingual index and retrieval evaluation](docs/benchmarks/bilingual.md) · [Real microscopy transfer](docs/vision-real.md) · [Sensor gateway](docs/sensors.md)
+- [Browser and Docker test](https://github.com/Dylan-Bean/redtide-agents/actions/runs/49000557531) · [Ready bundles](https://github.com/Dylan-Bean/redtide-agents/actions/workflows/runtime.yml)
+
+Download **RedTide-ready** from a successful assembly run for the 400-record corpus, rebuilt index, BGE model and experimental microscopy weights. Extract, install `requirements.txt` and launch `python -m streamlit run app/streamlit_app.py`. Provide `DEEPSEEK_API_KEY` through the environment for live answers. The default model is `deepseek-flash`. A source-only checkout uses 40 seed records until setup. Use `python scripts/setup_retrieval.py --model-source hf-mirror` for a fresh index, or select `modelscope` after installing its SDK. The lightweight Docker smoke image uses mock and BM25. Build with `--build-arg WITH_DENSE=1` for dense retrieval and mount the model cache when offline.
+
+## Routing and recovery
+
+- Streamlit selects the route and uses Hybrid for live queries. The application and MCP server share Python implementations. CSV and image attachments are measured before reasoning. Related cases, online literature, news leads and official records are separate evidence types. Only dated and geographically matched AFCD sightings can be considered as online observations. No sighting alone establishes toxicity or causation. Source links and available dates are attached to the run. Public searches use Europe PMC, Bing News, [AFCD](https://data.gov.hk/en-data/dataset/hk-afcd-afcdlist-red-tide-location) and optionally Brave with `BRAVE_SEARCH_API_KEY`.
+- Use a stable checkpoint ID to opt in to local SQLite graph persistence. To resume an interrupted command, repeat it with the same inputs and add `--resume`. Retrieval and batch evaluators also support resuming. A node interrupted during a remote call can repeat that call.
+- The [manual live evaluation](.github/workflows/live.yml) needs the Actions secret `DEEPSEEK_API_KEY` and main branch. It runs 4 fixed prompts × 3 arms without web augmentation. Compare evidence, missing information and unsupported claims manually against the sources. Raw outputs are saved under `eval/output/live`. Local alternative: `python eval/live_compare.py --model deepseek-flash --require-expanded` in the prepared environment.
+
+```sh
+python scripts/07_multi_agent_demo.py "今天深圳湾变红，能确认赤潮吗？" --checkpoint-id bay-demo
+python eval/run_eval.py --tag hab90 --workers 1
+python eval/retrieval_eval.py --modes bm25 --resume
+```
 
 ## Getting started
+
+- [Portable agent skill](skills/redtide/SKILL.md)
+- [Domain reasoning and data expansion](docs/domain_reasoning.md)
+- [400-record candidate corpus ingestion run](https://github.com/Dylan-Bean/redtide-agents/actions/runs/48835395530)
 
 - [Local usage and deployment guide](docs/usage.md)
 - [Evaluation protocol and evidence status](docs/benchmark_protocol.md)
@@ -18,25 +31,13 @@ citation.
 
 ## Architecture
 
-```mermaid
-flowchart TB
-    Q[Question + optional image / CSV] --> H[Hypothesis Agent<br/>2-3 competing hypotheses]
-    H --> S{{Supervisor<br/>deterministic, auditable routing}}
-    S -->|parallel fan-out| P[① Physical Dynamics Agent<br/>tide / front / mixing / retention]
-    S -->|parallel fan-out| E[② Ecological State Agent<br/>species / phase / image + series]
-    P --> S
-    E --> S
-    S --> C[③ Causal Reasoning Agent<br/>cause→effect edges / confounders]
-    C --> S
-    S --> A[④ Evidence Audit Agent<br/>per-hypothesis verdicts<br/>cross-agent consistency]
-    A -->|insufficient: send one expert back| S
-    A -->|ready| R[Report Writer<br/>KB / CASE / IMG / TS citations]
-    K[(Knowledge base<br/>40 mechanism entries)] -.-> P & E & C
-    X[(Real events<br/>31 bulletin records)] -.-> E & C
-    I[[YOLO / OpenCV<br/>image observation]] -.-> E
-    T[[Deterministic series tool<br/>peak / trend / changepoint]] -.-> E
-    J[Trajectory JSONL] -.-> S & P & E & C & A & R
-```
+<p align="center">
+  <img src="docs/architecture.svg" width="600" alt="RedTide architecture: the router sends general questions to Direct, and event, observation and forecast tasks to the supervised graph.">
+</p>
+
+[Open the full-size diagram](docs/architecture.svg)
+
+General text-only questions can use a direct evidence-assisted LLM path (auto workflow); event, observation and forecast tasks use the full graph. The diagram shows logical order. Each expert and the audit node return control to the Supervisor. It merges results, schedules the next step and permits at most one targeted retry. An insufficient audit produces a provisional report with evidence gaps. Tools and trace logging are cross-cutting services.
 
 The supervisor uses deterministic routing for a given graph state; LLM audit decisions can vary between runs. The trajectory records the actual route. The first evidence round runs
 `physical` and `ecological` **concurrently** as separate LangGraph tasks
@@ -92,10 +93,10 @@ this machine only, start it with `--server.address 127.0.0.1`.
 
 ## Evidence channels
 
-1. **Knowledge base** (`knowledge/corpus.jsonl`, 40 Chinese mechanism entries).
+1. **Knowledge base** (`knowledge/corpus.jsonl`, 40 Chinese mechanism entries, plus 360 linked open-access abstracts in the expanded bundle).
    Hybrid retrieval fuses dense BGE-zh embeddings with BM25 using Reciprocal
    Rank Fusion; `RETRIEVAL_MODE=hybrid|vector|bm25` selects the mode.
-2. **Documented events** (`knowledge/cases.jsonl`, 31 records built from the
+2. **Documented events** (`knowledge/cases.jsonl`, 28 events and 3 annual summaries built from the
    official *China Marine Disaster Bulletin* 2021–2023 by
    `scripts/09_build_cases.py`). Each event keeps date, sea area, province,
    species, area, loss and source. Reports cite them as `[CASE2023-01]`.
@@ -219,8 +220,7 @@ MIT — see [LICENSE](LICENSE).
 ## 中文简介
 
 以"赤潮机制推演"为场景的完整多智能体系统：**6 个 Agent + 规则 Supervisor**——
-假设生成 → 动力分析 ∥ 生态识别 → 因果推理 → 证据审计（可打回）→ 报告。每条结论
-必须带 `[KB###]` / `[CASE###]` / `[IMG1]` / `[TS1]` 引用；知识库、真实公报事件、
+假设生成 → 动力分析 ∥ 生态识别 → 因果推理 → 证据审计（可打回）→ 报告。通用问题可直接回答。对具体事件区分观测、来源、假说与证据缺口。知识库、真实公报事件、
 图像与时序数据三条证据通道在共享状态中汇合。
 
 ```bash
@@ -229,6 +229,6 @@ python scripts/08_real_demo.py
 streamlit run app/streamlit_app.py
 ```
 
-内置 40 条中文机制语料、31 条 2021–2023 年《中国海洋灾害公报》真实事件、一份
+内置 40 条中文机制语料、28 条真实事件、3 份 2021–2023 年《中国海洋灾害公报》年度汇总、一份
 SCCOOS/CalHABMAP 公开周监测序列，以及 90 题评测 + 90 条检索查询的本地评测框架。
 评测输出写在 `eval/output/`，不入库。

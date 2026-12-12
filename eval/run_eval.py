@@ -4,6 +4,7 @@ Examples (from the repo root):
     python eval/run_eval.py --suite core --limit 3 --workers 2 --tag smoke
     python eval/run_eval.py --suite core,threshold,multimodal,timeseries,real_cases --workers 4
     python eval/run_eval.py --suite all --workers 4 --tag full
+    python eval/run_eval.py --suite all --workers 2 --tag full --resume
 
 Outputs stay local under eval/output/<tag>/:
     results.jsonl   one record per task (scores, tools, tokens, latency, report)
@@ -17,6 +18,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
+import re
+import uuid
 import platform
 import subprocess
 import json
@@ -35,6 +39,7 @@ from redtide.cases import CaseBase           # noqa: E402
 from redtide.kb import KnowledgeBase         # noqa: E402
 from redtide.series import analyze_series    # noqa: E402
 from redtide.trace import Trace              # noqa: E402
+from redtide.checkpoints import checkpoint_path, exclusive, fingerprint
 
 from attribute import attribute_task         # noqa: E402
 from judge import load_tasks, judge_task     # noqa: E402
@@ -73,7 +78,8 @@ def prepare_evidence(task: dict) -> tuple[list, list]:
     return images, series
 
 
-def run_one(task: dict, kb, cases: CaseBase, tag: str, audit_enabled=True, architecture="multi") -> dict:
+def run_one(task: dict, kb, cases: CaseBase, tag: str, audit_enabled=True, architecture="multi",
+            checkpoint_id=None) -> dict:
     started = time.time()
     images, series = prepare_evidence(task)
     trace = Trace(task["question"], tag=f"{tag}-{task['id']}")
@@ -85,7 +91,9 @@ def run_one(task: dict, kb, cases: CaseBase, tag: str, audit_enabled=True, archi
         else:
             res = multi_agent.run(task["question"], kb, trace=trace, tag=f"{tag}-{task['id']}",
                                   image_observations=images, timeseries_observations=series,
-                                  cases=cases, audit_enabled=audit_enabled)
+                                  cases=cases, audit_enabled=audit_enabled,
+                                  checkpoint_id=checkpoint_id,
+                                  resume=bool(checkpoint_id and checkpoint_path(checkpoint_id).exists()))
         state = res["state"]
         report = state.get("report", "")
         error = state.get("error", "")
@@ -126,10 +134,11 @@ def run_config(suites: list[str], workers: int) -> dict:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, stderr=subprocess.DEVNULL).strip()
     except Exception:
         revision = "unknown"
-    datasets = [ROOT / "knowledge" / "corpus.jsonl", ROOT / "knowledge" / "cases.jsonl", ROOT / "data" / "real" / "sccoos_scripps_2023_2024.csv", *sorted(TASKS_DIR.glob("*.jsonl"))]
+    datasets = [cfg.KB_CORPUS, ROOT / "knowledge" / "cases.jsonl", ROOT / "data" / "real" / "sccoos_scripps_2023_2024.csv", *sorted(TASKS_DIR.glob("*.jsonl"))]
     return {
         "commit_sha": revision,
-        "dataset_sha256": {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in datasets},
+        "dataset_sha256": {str(p.relative_to(ROOT)) if p.is_relative_to(ROOT) else p.name:
+                           hashlib.sha256(p.read_bytes()).hexdigest() for p in datasets},
         "python": platform.python_version(),
         "platform": platform.platform(),
         "embedding_provider": cfg.RETRIEVAL.embedding_provider,
@@ -145,6 +154,46 @@ def run_config(suites: list[str], workers: int) -> dict:
     }
 
 
+def atomic_write(path, content):
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with tmp.open("w", encoding="utf8") as f:
+        f.write(content)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def begin_batch(outdir, tasks, settings, resume):
+    manifest = outdir / "manifest.json"
+    results = outdir / "results.jsonl"
+    signature = fingerprint([tasks, {k:v for k,v in settings.items() if k not in ("workers","started")}])
+    if resume:
+        if not manifest.is_file():
+            raise ValueError("No resume manifest. Use a fresh --tag for a new batch.")
+        data = json.loads(manifest.read_text(encoding="utf8"))
+        if data["signature"] != signature:
+            raise ValueError("Task list, datasets or settings changed since the checkpoint")
+        saved = results.read_bytes().splitlines(keepends=True) if results.exists() else []
+        rows, retry = {}, set()
+        for i, line in enumerate(saved):
+            if not line.endswith(b"\n") and i == len(saved)-1:
+                break  # an interrupted write is recovered from its graph checkpoint
+            row = json.loads(line)
+            key = (row["suite"], row["task_id"])
+            if row.get("error") or not row.get("report"):
+                retry.add(key)
+            else:
+                rows[key] = row  # finished even if the quality judge rejected it
+        atomic_write(results, "".join(json.dumps(r, ensure_ascii=False)+"\n" for r in rows.values()))
+        return data["batch"], rows, retry
+    if results.exists() or manifest.exists():
+        raise ValueError("Batch already exists. Use --resume or a fresh --tag")
+    batch = uuid.uuid4().hex
+    atomic_write(manifest, json.dumps(dict(batch=batch, signature=signature, config=settings), indent=2))
+    atomic_write(results, "")
+    return batch, {}, set()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--suite", default="all",
@@ -152,6 +201,7 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help="limit tasks per suite (0 = all)")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--tag", default="")
+    ap.add_argument("--resume", action="store_true", help="continue the same --tag with identical tasks and settings")
     ap.add_argument("--ids", default="", help="comma-separated task ids to run (e.g. T13,RC05)")
     ap.add_argument("--no-return", action="store_true", help="disable audit send-back")
     ap.add_argument("--no-audit", action="store_true", help="skip audit node entirely")
@@ -181,24 +231,46 @@ def main():
             raise SystemExit(f"unknown task ids: {sorted(missing)}")
 
     tag = args.tag or time.strftime("%Y%m%d_%H%M%S")
+    if args.resume and not args.tag:
+        ap.error("--resume needs the original --tag")
+    if not re.fullmatch(r"[\w-][\w.-]*", tag):
+        ap.error("invalid tag")
     outdir = Path(__file__).parent / "output" / tag
     outdir.mkdir(parents=True, exist_ok=True)
-    results_path = outdir / "results.jsonl"
-    results_path.write_text("", encoding="utf-8")
+    with exclusive(outdir / "batch.lock"):
+        run_batch(outdir, tasks, suites, tag, args)
 
+
+def run_batch(outdir, tasks, suites, tag, args):
     kb = KnowledgeBase(provider=cfg.RETRIEVAL.embedding_provider)
-    kb.ensure()
-    kb.search("预热", 1)          # build FAISS + BM25 once, before worker threads
+    settings = run_config(suites, args.workers)
+    settings["retrieval_index"] = kb.key
+    settings.update(architecture=args.architecture, audit_enabled=not args.no_audit and args.architecture == "multi",
+                    mock=multi_agent.llm.detect_provider() == "mock")
+    results_path = outdir / "results.jsonl"
+    batch, completed, retry = begin_batch(outdir, tasks, settings, args.resume)
+    pending = {}
+    for task in tasks:
+        key = (task["suite"], task["id"])
+        if key not in completed:
+            # Runtime errors are retried from scratch, interrupted tasks resume at the last node.
+            pending[key] = (task, fingerprint([batch, key, uuid.uuid4().hex if key in retry else 0]))
+    print(f"tag={tag} completed={len(completed)} pending={len(pending)}", flush=True)
+
+    if pending:
+        kb.ensure()
+        kb.search("预热", 1)          # build FAISS + BM25 once, before worker threads
     cases = CaseBase()
     cases.search(query="赤潮", top_k=1)
 
     print(f"suites={suites} tasks={len(tasks)} workers={args.workers} "
           f"provider={multi_agent.llm.detect_provider()} retrieval={cfg.RETRIEVAL.mode}")
-    rows, done, lock = [], 0, threading.Lock()
+    rows, done, lock = list(completed.values()), len(completed), threading.Lock()
     t0 = time.time()
 
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-        futures = {pool.submit(run_one, task, kb, cases, tag, not args.no_audit, args.architecture): task for task in tasks}
+        futures = {pool.submit(run_one, task, kb, cases, tag, not args.no_audit, args.architecture,
+                               graph_id): task for task, graph_id in pending.values()}
         for future in as_completed(futures):
             task = futures[future]
             try:
@@ -213,6 +285,8 @@ def main():
                 rows.append(row)
                 with open(results_path, "a", encoding="utf-8") as fh:
                     fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
                 flag = "✓" if row["passed"] else f"✗({row['failure_category']})"
                 if row.get("error"):
                     print(f"execution error {row['task_id']}: {row['error']}", flush=True)
@@ -221,9 +295,7 @@ def main():
                       f"tokens={row['tokens']}", flush=True)
 
     summary = summarize(rows)
-    summary["config"] = run_config(suites, args.workers)
-    summary["config"].update(architecture=args.architecture, audit_enabled=not args.no_audit and args.architecture == "multi",
-                             mock=multi_agent.llm.detect_provider() == "mock")
+    summary["config"] = settings
     summary["overall"]["provenance_pass_rate"] = round(sum(bool(r.get("provenance_ok")) for r in rows) / max(1, len(rows)), 3)
     summary["overall"]["strict_pass_rate"] = round(sum(bool(r["passed"] and r.get("provenance_ok") and r.get("audit_status") not in ("error", "insufficient")) for r in rows) / max(1, len(rows)), 3)
     (outdir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2),

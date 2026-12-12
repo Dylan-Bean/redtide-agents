@@ -1,0 +1,45 @@
+name: Live matched DeepSeek comparison
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  matched:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48999702629
+          artifact-ids: 16627532100
+          merge-multiple: true
+          path: bundle
+      - run: |
+          echo 'e19032fea5d44607a7139bdad2a363db5241fb8d27d9abeb6942f239828c662a  bundle/knowledge/expanded.jsonl' | sha256sum -c -
+          cp -r bundle/knowledge/. knowledge/
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements-lite.txt sentence-transformers
+      - name: Run four questions in three fixed arms
+        env:
+          LLM_PROVIDER: deepseek
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          RETRIEVAL_MODE: hybrid
+          OMP_NUM_THREADS: "2"
+        run: |
+          test -n "$DEEPSEEK_API_KEY" || { echo 'Missing DEEPSEEK_API_KEY'; exit 1; }
+          python eval/live_compare.py --model deepseek-flash --require-expanded
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matched-outputs
+          path: eval/output/live/*/responses.jsonl
+          retention-days: 7

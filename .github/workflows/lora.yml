@@ -1,0 +1,32 @@
+name: Bilingual router LoRA
+on:
+  push:
+    branches: [fix/domain-reasoning]
+    paths: ['scripts/lora_router.py', 'redtide/adapter.py', '.github/workflows/lora.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "90"
+      OMP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install transformers==4.57.3 safetensors python-dotenv
+      - run: python scripts/lora_router.py
+      - run: |
+          REDTIDE_ROUTER_ADAPTER=runs/router python -c "from redtide.adapter import predict, SCOPES; s = predict('为什么会出现赤潮？'); print(s); assert s in SCOPES"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: router-lora
+          path: runs/router
+          if-no-files-found: error

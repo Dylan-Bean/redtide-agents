@@ -3,7 +3,7 @@ import json
 import re
 from .retrieval import tokenize
 
-CITE = re.compile(r"\[((?:KB|CASE|IMG|TS|TOOL)[A-Z0-9]+(?:-[A-Z0-9]+)*)\]", re.I)
+CITE = re.compile(r"\[((?:KB|CASE|IMG|TS|WEB|TOOL)[A-Z0-9]+(?:-[A-Z0-9]+)*)\]", re.I)
 
 def evidence_registry(state, facts=()):
     sources = {}
@@ -11,6 +11,9 @@ def evidence_registry(state, facts=()):
         doc = wrapped.get("doc", {})
         if doc.get("id"):
             sources[doc["id"].upper()] = doc
+    for row in state.get("web_evidence", []):
+        if row.get("url") and re.fullmatch(r"WEB[0-9]+",row.get("id","")):
+            sources[row["id"]] = row
     for case in state.get("cases", []):
         if case.get("id"):
             sources[case["id"].upper()] = case

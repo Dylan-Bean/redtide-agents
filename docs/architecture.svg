@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="1072" viewBox="0 0 600 1072" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" role="img" aria-labelledby="title desc">
+<title id="title">RedTide routing and evidence</title>
+<desc id="desc">General questions use direct reasoning. For investigations, a supervisor schedules two parallel experts, causal synthesis, audit and a report. One targeted retry is possible.</desc>
+<defs>
+<linearGradient id="sea" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="#10374b"/><stop offset="1" stop-color="#071b2b"/></linearGradient>
+<linearGradient id="ice" x2="0" y2="1"><stop stop-color="#21516a"/><stop offset="1" stop-color="#16374c"/></linearGradient>
+<linearGradient id="mint" x2="0" y2="1"><stop stop-color="#bafbeb"/><stop offset="1" stop-color="#66d9ca"/></linearGradient>
+<marker id="tip" markerWidth="6" markerHeight="6" refX="5.5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#9ee8dd"/></marker>
+</defs>
+<rect width="600" height="1072" fill="url(#sea)" rx="22"/>
+<g fill="#ffffff"><text x="300" y="44" font-size="29" font-weight="bold">RedTide · How a question flows</text>
+<text x="300" y="81" font-size="24">Question + optional image or CSV</text></g>
+<path d="M300 90V110" stroke="#9ee8dd" fill="none" stroke-width="3" marker-end="url(#tip)"/>
+<g transform="translate(72 114)"><rect width="456" height="78" y="5" rx="14" fill="#031420"/><rect class="panel" width="456" height="78" rx="14" fill="url(#mint)" stroke="#b9f6e9" stroke-width="1.5"/>
+<text x="228" y="32" font-size="25" font-weight="bold" fill="#092f3d">Semantic router</text>
+<text x="228" y="63" font-size="24" font-weight="normal" fill="#092f3d">Select scope and tools</text>
+</g>
+<path d="M300 198V217H145V239" stroke="#9ee8dd" fill="none" stroke-width="3" marker-end="url(#tip)"/>
+<path d="M300 217H439V239" stroke="#9ee8dd" fill="none" stroke-width="3" marker-end="url(#tip)"/>
+<g transform="translate(15 243)"><rect width="260" height="79" y="5" rx="14" fill="#031420"/><rect class="panel" width="260" height="79" rx="14" fill="url(#ice)" stroke="#45849b" stroke-width="1.5"/>
+<text x="130" y="32" font-size="25" font-weight="bold" fill="#fff">General question</text>
+<text x="130" y="63" font-size="24" font-weight="normal" fill="#d7edf6">Direct LLM</text>
+</g>
+<g transform="translate(295 243)"><rect width="288" height="79" y="5" rx="14" fill="#031420"/><rect class="panel" width="288" height="79" rx="14" fill="url(#ice)" stroke="#45849b" stroke-width="1.5"/>
+<text x="144" y="32" font-size="25" font-weight="bold" fill="#fff">Investigation</text>
+<text x="144" y="63" font-size="24" font-weight="normal" fill="#d7edf6">Event · Data · Forecast</text>
+</g>
+<path d="M145 328V352" stroke="#9ee8dd" fill="none" stroke-width="3" marker-end="url(#tip)"/>
+<path d="M439 328V352" stroke="#9ee8dd" fill="none" stroke-width="3" marker-end="url(#tip)"/>
+<g transform="translate(15 355)"><rect width="260" height="110" y="5" rx="14" fill="#031420"/><rect class="panel" width="260" height="110" rx="14" fill="url(#ice)" stroke="#45849b" stroke-width="1.5"/>
+<text x="130" y="32" font-size="25" font-weight="bold" fill="#fff">Optional context</text>
+<text x="130" y="63" font-size="24" font-weight="normal" fill="#d7edf6">Hybrid RAG</text>
+<text x="130" y="94" font-size="24" font-weight="normal" fill="#d7edf6">Web sources</text>
+</g>
+<g transform="translate(295 355)"><rect width="288" height="70" y="5" rx="14" fill="#031420"/><rect class="panel" width="288" height="70" rx="14" fill="url(#ice)" stroke="#45849b" stroke-width="1.5"/>
+<text x="144" y="43" font-size="25" font-weight="bold" fill="#fff">Hypothesis agent</text>
+</g>
+<path d="M439 431V454" stroke="#9ee8dd" fill="none" stroke-width="3" marker-end="url(#tip)"/>
+<path d="M145 471V496" stroke="#9ee8dd" fill="none" stroke-width="3" marker-end="url(#tip)"/>
+<g transform="translate(15 499)"><rect width="260" height="110" y="5" rx="14" fill="#031420"/><rect class="panel" width="260" height="110" rx="14" fill="url(#mint)" stroke="#b9f6e9" stroke-width="1.5"/>
+<text x="130" y="32" font-size="25" font-weight="bold" fill="#092f3d">Direct answer</text>
+<text x="130" y="63" font-size="24" font-weight="normal" fill="#092f3d">Check source IDs</text>
+<text x="130" y="94" font-size="24" font-weight="normal" fill="#092f3d">Skip graph audit</text>
+</g>
+<g transform="translate(295 458)"><rect width="288" height="86" y="5" rx="14" fill="#031420"/><rect class="panel" width="288" height="86" rx="14" fill="url(#mint)" stroke="#b9f6e9" stroke-width="1.5"/>
+<text x="144" y="36" font-size="25" font-weight="bold" fill="#092f3d">Supervisor</text>
+<text x="144" y="67" font-size="24" font-weight="normal" fill="#092f3d">Schedules each step</text>
+</g>
+<path d="M439 550V571" stroke="#9ee8dd" fill="none" stroke-width="3" marker-end="url(#tip)"/>
+<g transform="translate(295 575)"><rect width="288" height="110" y="5" rx="14" fill="#031420"/><rect class="panel" width="288" height="110" rx="14" fill="url(#ice)" stroke="#45849b" stroke-width="1.5"/>
+<text x="144" y="32" font-size="25" font-weight="bold" fill="#fff">Parallel experts</text>
+<text x="144" y="63" font-size="24" font-weight="normal" fill="#d7edf6">Physical dynamics</text>
+<text x="144" y="94" font-size="24" font-weight="normal" fill="#d7edf6">Ecological state</text>
+</g>
+<path d="M439 691V711" stroke="#9ee8dd" fill="none" stroke-width="3" marker-end="url(#tip)"/>
+<g transform="translate(295 715)"><rect width="288" height="60" y="5" rx="14" fill="#031420"/><rect class="panel" width="288" height="60" rx="14" fill="url(#ice)" stroke="#45849b" stroke-width="1.5"/>
+<text x="144" y="38" font-size="25" font-weight="bold" fill="#fff">Causal synthesis</text>
+</g>
+<path d="M439 781V801" stroke="#9ee8dd" fill="none" stroke-width="3" marker-end="url(#tip)"/>
+<g transform="translate(295 805)"><rect width="288" height="78" y="5" rx="14" fill="#031420"/><rect class="panel" width="288" height="78" rx="14" fill="url(#ice)" stroke="#45849b" stroke-width="1.5"/>
+<text x="144" y="32" font-size="25" font-weight="bold" fill="#fff">Evidence audit</text>
+<text x="144" y="63" font-size="24" font-weight="normal" fill="#d7edf6">One targeted retry</text>
+</g>
+<path d="M439 889V907" stroke="#9ee8dd" fill="none" stroke-width="3" marker-end="url(#tip)"/>
+<g transform="translate(295 911)"><rect width="288" height="78" y="5" rx="14" fill="#031420"/><rect class="panel" width="288" height="78" rx="14" fill="url(#mint)" stroke="#b9f6e9" stroke-width="1.5"/>
+<text x="144" y="32" font-size="25" font-weight="bold" fill="#092f3d">Report</text>
+<text x="144" y="63" font-size="24" font-weight="normal" fill="#092f3d">Findings + gaps</text>
+</g>
+<path d="M295 844H281V501H295" fill="none" stroke="#ffcd84" stroke-dasharray="6 5" stroke-width="3"/><path d="M294 501l-10-7v14z" fill="#ffcd84"/>
+<text x="143" y="669" font-size="24" fill="#ffcd84" font-weight="bold">Evidence limits</text>
+<text x="143" y="712" fill="#e2eff4" font-size="24">Papers and cases</text>
+<text x="143" y="744" fill="#e2eff4" font-size="24">support hypotheses.</text>
+<text x="143" y="799" fill="#e2eff4" font-size="24">Event claims need</text>
+<text x="143" y="831" fill="#e2eff4" font-size="24">linked observations.</text>
+<text x="143" y="886" fill="#e2eff4" font-size="24">Audit status is not</text>
+<text x="143" y="918" fill="#e2eff4" font-size="24">a probability.</text>
+<path d="M24 1010H576" stroke="#48849d"/><text x="300" y="1050" font-size="24" fill="#aaeadd">JSONL traces · Optional SQLite checkpoints</text></svg>
