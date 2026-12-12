@@ -97,7 +97,7 @@ def run(question,kb,*,workflow="auto",task_scope="auto",image_observations=None,
     trace.log("meta","workflow",route="direct" if direct else "multi",scope=scope)
     online = online and llm.detect_provider() != "mock" and not resume
     if online and web_evidence is None and "web_search" in tools:
-        web_evidence = web_sources.search(question[:200] if scope=="event" else query,trace,
+        web_evidence = web_sources.search(query,trace,
                                           event=scope in ("event","forecast"))
     if direct:
         return direct_answer(question,kb,trace=trace,history_context=history_context,

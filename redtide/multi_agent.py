@@ -201,7 +201,7 @@ def _case_relevant(question: str) -> bool:
 
 
 def _web_view(state):
-    return pack([{k: item.get(k) for k in ("id", "title", "url", "snippet", "date")}
+    return pack([{k: item.get(k) for k in ("id", "title", "url", "snippet", "published", "retrieved", "kind", "date")}
                  for item in state.get("web_evidence") or []], 4400)
 
 

@@ -46,7 +46,6 @@ def main():
 
     cfg.ORCHESTRATOR.critic_allow_return = not args.no_return
     kb = KnowledgeBase(provider=cfg.RETRIEVAL.embedding_provider)
-    kb.ensure()
 
     image_obs, series_obs = [], []
     if args.image:

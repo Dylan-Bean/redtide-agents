@@ -1,6 +1,6 @@
 """Run against a local Streamlit container. Requires Playwright and Chrome."""
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel="chrome")
@@ -14,7 +14,7 @@ with sync_playwright() as pw:
             const fits = r=> b.x>=r.x && b.y>=r.y &&
                 b.x+b.width<=r.x+r.width && b.y+b.height<=r.y+r.height;
             return !fits(document.documentElement.viewBox.baseVal) ||
-                   (b.height>=16 && b.y<440 && b.y>0 && t.textContent!=="Retry once" && !fits({x:0,y:440,width:920,height:50}) && !boxes.some(fits));
+                   (t.hasAttribute('data-node') && !boxes.some(fits));
         }).map(t=>t.textContent);
     }""")
     page.screenshot(path="architecture.png")
@@ -22,6 +22,7 @@ with sync_playwright() as pw:
     assert not overflow
     page.goto("http://127.0.0.1:8501")
     page.get_by_text("Example 1", exact=True).first.click()
+    expect(page.locator("textarea").first).to_have_value("为什么暴雨后一周内容易发生赤潮？请给出机制链条。")
     for i, (route, scope, status) in enumerate([
         ("direct", "general", "not_run"), ("multi", "event", "insufficient")
     ]):
@@ -31,11 +32,9 @@ with sync_playwright() as pw:
         page.get_by_text("发送", exact=True).first.click()
         label = f"Workflow: {route} · Task scope: {scope} · Audit status: {status}"
         try:
-            page.get_by_text(label,exact=False).first.wait_for(state="attached",timeout=45000)
-            if not page.get_by_text(label,exact=False).first.is_visible():
-                page.get_by_text("来源、工具调用与推理记录",exact=True).first.click()
             page.get_by_text(label, exact=False).first.wait_for(timeout=45000)
             print(label)
         finally:
+            print(page.locator("body").inner_text()[:1200])
             page.screenshot(path=f"{route}.png", full_page=True)
     browser.close()

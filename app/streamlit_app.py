@@ -222,11 +222,13 @@ if last_result := st.session_state.get("last_result"):
         st.markdown(state.get("report") or "未收到回答，请检查模型连接。")
         for doc in state.get("web_evidence", []):
             st.link_button(doc["id"]+" · "+doc["title"][:80],doc["url"])
+        if any(e.get("action")=="tool_error" and e.get("tool")=="kb_search" for e in last_result["trace_events"]):
+            st.caption("本地检索未完整执行，请检查向量模型。当前回答可能仅使用了通用知识或网络资料。")
         if any(e.get("action")=="lookup_error" for e in last_result["trace_events"]) and not state.get("web_evidence"):
             st.caption("未检索到可核实的网络资料，本次回答不代表现场确认。")
 
+    st.caption(f"Workflow: {state.get('workflow', 'unknown')} · Task scope: {state.get('task_scope', 'unknown')} · Audit status: {state.get('audit_status', 'unknown')}")
     with st.expander("来源、工具调用与推理记录", expanded=False):
-        st.caption(f"Workflow: {state.get('workflow', 'unknown')} · Task scope: {state.get('task_scope', 'unknown')} · Audit status: {state.get('audit_status', 'unknown')}")
         st.caption("Audit describes evidence review, not a calibrated probability. An unverified sighting cannot establish toxicity.")
         if state.get("citation_check"):
             with st.expander("Evidence provenance & claim review candidates", expanded=True):

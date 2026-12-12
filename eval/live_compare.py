@@ -18,6 +18,8 @@ QUESTIONS = [
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--env-file", type=Path)
+    parser.add_argument("--model", default=None)
+    parser.add_argument("--require-expanded", action="store_true")
     args = parser.parse_args()
     if args.env_file:
         from dotenv import load_dotenv
@@ -31,7 +33,12 @@ def main():
     if provider == "mock":
         raise SystemExit("No live provider configured")
     config.LLM.temperature = 0
+    if args.model:
+        config.LLM.model = args.model
     kb = KnowledgeBase(provider=config.RETRIEVAL.embedding_provider)
+    if args.require_expanded and (len(kb.entries) < 400 or config.RETRIEVAL.mode != "hybrid"):
+        raise SystemExit("Expanded Hybrid index required")
+    kb.ensure()
     path = ROOT / "eval/output/live" / str(time.time_ns())
     path.mkdir(parents=True)
     print(path, provider, llm.resolve_model(), flush=True)
@@ -40,7 +47,7 @@ def main():
         for i, question in enumerate(QUESTIONS):
             for offset in range(3):
                 arm = ("bare", "direct", "multi")[(i + offset) % 3]
-                row = dict(question=question, arm=arm, provider=provider,
+                row = dict(question=question, arm=arm, provider=provider, corpus_size=len(kb.entries), index_key=kb.key,
                            model=llm.resolve_model(), temperature=0,
                            retrieval=None if arm == "bare" else config.RETRIEVAL.mode)
                 start = time.perf_counter()
@@ -54,12 +61,12 @@ def main():
                             result = workflow.direct_answer(question, kb, trace=Trace(question, tag="direct"),
                                                             scope=infer_scope(question))
                         else:
-                            result = workflow.run(question, kb, workflow="multi")
+                            result = workflow.run(question, kb, workflow="multi", online=False, task_scope=infer_scope(question))
                         state = result["state"]
                         trace = result["trace"]
                         row.update(trace=str(Path(result["trace_path"]).relative_to(ROOT)),
                                    tokens=trace.total_tokens,
-                                   errors=[e["action"] for e in trace.events if "error" in e["action"]],
+                                   errors=[e["action"] for e in trace.events if "error" in e["action"] or e["action"]=="repair"],
                                    fallbacks=[k for k,v in state.get("agent_notes",{}).items()
                                               if v.get("source") == "fallback"])
                     report = state.get("report","")

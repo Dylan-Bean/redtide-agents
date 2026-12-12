@@ -51,7 +51,7 @@ def plan(question, images, series, requested, trace, history=""):
             scope = "event"
         elif source == "rules" and not domain and not CURRENT.search(question):
             scope = "general"
-        if not domain and intent == "plain" and not (images or series) and not CURRENT.search(question):
+        if not domain and intent == "plain" and not (images or series):
             scope = "general"
     if domain and intent == "plain":
         intent = "rag"
