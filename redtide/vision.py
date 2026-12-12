@@ -18,7 +18,8 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_WEIGHTS = ROOT / "models" / "algae_yolo11n.pt"
+REAL_WEIGHTS = ROOT / "models" / "real_microscopy.pt"
+DEFAULT_WEIGHTS = REAL_WEIGHTS if REAL_WEIGHTS.is_file() else ROOT / "models" / "algae_yolo11n.pt"
 
 _model = None
 _model_path = None
