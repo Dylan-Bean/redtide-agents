@@ -2,7 +2,7 @@ name: Validate PR 6
 on:
   push:
     branches: [fix/domain-reasoning]
-    paths: ['.github/workflows/validate.yml', 'eval/english.jsonl']
+    paths: ['.github/workflows/validate.yml', 'eval/english.jsonl', 'app/streamlit_app.py', 'scripts/13_browser_smoke.py', 'docs/architecture.svg']
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,6 +23,8 @@ jobs:
           curl -fsS http://127.0.0.1:8501/_stcore/health | grep ok
           docker exec rt python scripts/07_multi_agent_demo.py '为什么暴雨后易发生赤潮？'
       - run: docker exec rt python scripts/14_mcp_smoke.py
+      - run: |
+          docker exec rt python -c "from redtide.web_sources import search;from redtide.trace import Trace;t=Trace('public example');r=search('harmful algal blooms',t); print([(a['kind'],a['url']) for a in r]);print(t.events);assert any(a['kind']=='literature' for a in r)"
       - if: always()
         run: |
           pip install playwright

@@ -26,7 +26,7 @@ from .config import LLM
 # set LLM_MODEL in .env to a working id (e.g. glm-4-flash, the free stable tier)
 ZHIPU_DEFAULT_MODEL = "glm-5.3-flash"
 ANTHROPIC_DEFAULT_MODEL = "glm-5.3-flash"
-DEEPSEEK_DEFAULT_MODEL = "deepseek-chat"
+DEEPSEEK_DEFAULT_MODEL = "deepseek-flash"
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 # Note: the Anthropic-compatible gateway path never sends the thinking field
 # (gateway implementations differ). If reasoning starves the answer there,
@@ -181,6 +181,7 @@ def _chat_deepseek(messages, tools, cfg: LLM, temperature, max_tokens) -> LLMRes
     payload = {
         "model": cfg.model or DEEPSEEK_DEFAULT_MODEL,
         "messages": _to_openai_messages(messages),
+        "thinking": {"type": "disabled"},
         "temperature": temperature,
         "max_tokens": max_tokens,
     }
@@ -192,7 +193,7 @@ def _chat_deepseek(messages, tools, cfg: LLM, temperature, max_tokens) -> LLMRes
     last_exc = None
     for attempt in range(4):
         try:
-            with httpx.Client(timeout=180) as cli:
+            with httpx.Client(timeout=httpx.Timeout(180,connect=10)) as cli:
                 r = cli.post(DEEPSEEK_BASE_URL.rstrip("/") + "/chat/completions",
                              headers={"Authorization": f"Bearer {key}",
                                       "Content-Type": "application/json"},

@@ -43,7 +43,9 @@ class Embedder:
             return
         if self.provider == "local":
             from sentence_transformers import SentenceTransformer
-            self._model = SentenceTransformer(self.model_id, trust_remote_code=False)
+            local = KB_DIR / "bge-small-zh-v1.5"
+            source = str(local) if self.model_id == "BAAI/bge-small-zh-v1.5" and (local / "modules.json").is_file() else self.model_id
+            self._model = SentenceTransformer(source, trust_remote_code=False)
         elif self.provider == "zhipu":
             import os
             from zhipuai import ZhipuAI

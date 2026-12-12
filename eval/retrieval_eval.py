@@ -3,6 +3,7 @@
 Usage (repo root):
     python eval/retrieval_eval.py                 # all three modes, top_k=5
     python eval/retrieval_eval.py --top-k 3
+    python eval/retrieval_eval.py --resume      # recover completed queries from the prior run
 
 Metrics:
   Recall@k  fraction of queries whose gold entry appears in the top k
@@ -13,7 +14,10 @@ Output stays local under eval/output/retrieval/.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import sqlite3
+from contextlib import closing
 import sys
 import time
 from pathlib import Path
@@ -27,10 +31,19 @@ from redtide.kb import KnowledgeBase         # noqa: E402
 QUERIES = Path(__file__).parent / "retrieval_queries.jsonl"
 
 
-def evaluate(kb: KnowledgeBase, queries: list[dict], mode: str, top_k: int) -> dict:
+def evaluate(kb: KnowledgeBase, queries: list[dict], mode: str, top_k: int, *,
+             journal=None, signature="") -> dict:
     per_query = []
+    reused = 0
     started = time.perf_counter()
     for item in queries:
+        if journal is not None:
+            key = json.dumps([signature, mode, top_k, item], sort_keys=True)
+            prior = journal.execute("SELECT result FROM queries WHERE key=?", (key,)).fetchone()
+            if prior:
+                per_query.append(json.loads(prior[0]))
+                reused += 1
+                continue
         gold = set(item["gold"])
         results = kb.search(item["query"], top_k=top_k, mode=mode)
         ids = [r["id"] for r in results]
@@ -38,6 +51,10 @@ def evaluate(kb: KnowledgeBase, queries: list[dict], mode: str, top_k: int) -> d
         per_query.append({"id": item["id"], "mode": mode, "group": item.get("group", "all"),
                           "gold": sorted(gold), "returned": ids,
                           "first_rank": None if first is None else first + 1})
+        if journal is not None:
+            with journal:
+                journal.execute("INSERT OR REPLACE INTO queries VALUES (?,?)",
+                                (key, json.dumps(per_query[-1])))
 
     def metrics(subset: list[dict]) -> dict:
         n = len(subset)
@@ -53,6 +70,7 @@ def evaluate(kb: KnowledgeBase, queries: list[dict], mode: str, top_k: int) -> d
 
     return {
         "mode": mode,
+        "resumed_queries": reused,
         "elapsed_s": round(time.perf_counter() - started, 4),
         "top_k": top_k,
         "overall": metrics(per_query),
@@ -66,6 +84,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--top-k", type=int, default=5)
     ap.add_argument("--modes", default="vector,bm25,hybrid")
+    ap.add_argument("--resume", action="store_true", help="reuse completed retrieval queries for matching inputs")
     args = ap.parse_args()
 
     queries = [json.loads(line) for line in QUERIES.read_text(encoding="utf-8").splitlines()
@@ -76,10 +95,25 @@ def main():
     outdir = Path(__file__).parent / "output" / "retrieval"
     outdir.mkdir(parents=True, exist_ok=True)
 
+    # The signature includes the actual active corpus and retrieval implementation.
+    digest = hashlib.sha256(json.dumps([kb.key, RETRIEVAL.embedding_provider],
+                                       sort_keys=True).encode())
+    for name in ("embeddings.py", "kb.py", "retrieval.py"):
+        digest.update((ROOT / "redtide" / name).read_bytes())
+    with closing(sqlite3.connect(outdir / "queries.sqlite3")) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS queries(key TEXT PRIMARY KEY,result TEXT)")
+        if not args.resume:
+            with db:
+                db.execute("DELETE FROM queries")
+        run_modes(args, kb, queries, outdir, db, digest.hexdigest())
+
+
+def run_modes(args, kb, queries, outdir, db, signature):
     rows = []
     for mode in [m.strip() for m in args.modes.split(",") if m.strip()]:
         kb.search("预热", top_k=1, mode=mode)
-        result = evaluate(kb, queries, mode, args.top_k)
+        result = evaluate(kb, queries, mode, args.top_k, journal=db, signature=signature)
+        print(f"{mode}: resumed {result['resumed_queries']}/{len(queries)}")
         rows.append(result)
         o = result["overall"]
         print(f"{mode:8s} overall  Recall@1={o['recall_at_1']:.1%}  "

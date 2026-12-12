@@ -28,9 +28,12 @@ with sync_playwright() as pw:
         if i:
             page.locator("textarea").first.fill("今天深圳湾水变红，只有目击描述，能确认是有毒赤潮吗？")
             page.keyboard.press("Tab")
-        page.get_by_text("Run reasoning", exact=True).first.click()
+        page.get_by_text("发送", exact=True).first.click()
         label = f"Workflow: {route} · Task scope: {scope} · Audit status: {status}"
         try:
+            page.get_by_text(label,exact=False).first.wait_for(state="attached",timeout=45000)
+            if not page.get_by_text(label,exact=False).first.is_visible():
+                page.get_by_text("来源、工具调用与推理记录",exact=True).first.click()
             page.get_by_text(label, exact=False).first.wait_for(timeout=45000)
             print(label)
         finally:

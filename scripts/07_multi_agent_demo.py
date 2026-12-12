@@ -30,7 +30,11 @@ def main():
     ap.add_argument("--column", default="", help="numeric column to analyse")
     ap.add_argument("--threshold", type=float, default=None)
     ap.add_argument("--no-return", action="store_true", help="disable audit send-back")
+    ap.add_argument("--checkpoint-id", help="stable local ID for a multi-agent graph")
+    ap.add_argument("--resume", action="store_true", help="resume the same question and --checkpoint-id")
     args = ap.parse_args()
+    if args.resume and not args.checkpoint_id:
+        ap.error("--resume requires --checkpoint-id")
     memory = SessionMemory(args.session) if args.session else None
     if args.clear_session:
         if not memory:
@@ -52,7 +56,8 @@ def main():
         series_obs = [analyze_series(args.series, args.column or None, args.threshold)]
         print("series:", series_obs[0]["summary"])
 
-    result = workflow.run(args.question, kb, tag="cli", workflow=args.workflow,
+    result = workflow.run(args.question, kb, tag="cli", workflow="multi" if args.checkpoint_id else args.workflow,
+                             checkpoint_id=args.checkpoint_id, resume=args.resume,
                              image_observations=image_obs,
                              timeseries_observations=series_obs,
                              history_context=memory.context() if memory else "", task_scope=args.scope)

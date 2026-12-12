@@ -68,38 +68,19 @@ def _csv_columns(path: Path) -> list[str]:
     return cols
 
 
-# ---------------- Sidebar ----------------
+provider = llm.detect_provider()
+if provider != "mock":
+    cfg.RETRIEVAL.mode = "hybrid"
+st.title("RedTide · 海洋生态助手")
+st.caption("直接提问，或附上显微图像、监测 CSV。系统会自动选择检索与分析方式。")
+if provider == "mock":
+    st.info("当前为离线流程演示，未调用真实大模型。")
+for message in st.session_state.get("dialog", [])[:-2]:
+    with st.chat_message(message["role"]):
+        st.markdown(message["content"])
 
-with st.sidebar:
-    st.header("System status")
-    provider = llm.detect_provider()
-    st.markdown(f"- LLM backend: `{provider}`"
-                + (" (no key configured — offline mock mode)" if provider == "mock" else ""))
-    if provider == "mock":
-        st.info("Mock mode illustrates routing only; it does not measure LLM quality.")
-
-    st.header("Retrieval")
-    workflow_mode = st.selectbox("Workflow", ["auto", "multi"], help="Auto uses a direct evidence-assisted path for general questions; multi runs the full graph.")
-    task_scope = st.selectbox("Task scope", ["auto", "general", "event", "observation", "forecast"], help="General knowledge vs specific observations or forecast assistance")
-    cfg.RETRIEVAL.mode = st.selectbox(
-        "Mode", ["hybrid", "vector", "bm25"],
-        index=["hybrid", "vector", "bm25"].index(cfg.RETRIEVAL.mode),
-        help="hybrid = dense embeddings + BM25 fused with RRF")
-    st.json(get_kb().stats(), expanded=False)
-    cfg.RETRIEVAL.top_k = st.slider("top_k", 2, 8, cfg.RETRIEVAL.top_k)
-    cfg.ORCHESTRATOR.critic_allow_return = st.toggle(
-        "Allow audit agent to send work back", value=cfg.ORCHESTRATOR.critic_allow_return,
-        help="The audit agent may send one named expert back for another pass (max two rounds)")
-
-# ---------------- Main ----------------
-
-st.title("🌊 Red Tide Multi-Agent Reasoning")
-st.caption("6 个 Agent + 规则 Supervisor：假设生成 → 动力分析 ∥ 生态识别 → 因果推理 → "
-           "证据审计（可打回）→ 报告 · LangGraph + hybrid RAG + function calling + "
-           "YOLO + 时序分析")
-
-st.session_state.setdefault("question", EXAMPLES[0])
-question = st.text_area("Question", key="question", height=80)
+st.session_state.setdefault("question", "")
+question = st.text_area("Question", key="question", placeholder="例如，为什么暴雨后容易出现赤潮？", label_visibility="collapsed", height=80)
 
 # An example may switch on the sample evidence its question is about.
 EXAMPLE_EVIDENCE = {3: "sample_image", 4: "sample_series"}
@@ -117,7 +98,7 @@ def _set_sample(key: str, value: bool):
     st.session_state[key] = value
 
 
-for start in range(0, len(EXAMPLES), 3):
+for start in range(0, 3, 3):
     ex_cols = st.columns(3)
     for offset, ex in enumerate(EXAMPLES[start:start + 3]):
         idx = start + offset
@@ -127,95 +108,98 @@ for start in range(0, len(EXAMPLES), 3):
 
 # ---------------- Multimodal evidence ----------------
 
-st.subheader("Optional evidence")
-col_img, col_csv = st.columns(2)
+with st.expander("添加图像或 CSV · 可选", expanded=False):
+    col_img, col_csv = st.columns(2)
 
-image_obs = []
-with col_img:
-    uploaded = st.file_uploader("Microscopy / remote-sensing image",
-                                type=["jpg", "jpeg", "png"], key="image_upload")
-    b_load, b_clear = st.columns(2)
-    b_load.button("Use sample image", key="sample_image_on",
-                  help="assets/samples/val_000.jpg (synthetic microscopy)",
-                  on_click=_set_sample, args=("sample_image", True))
-    b_clear.button("Clear sample", key="sample_image_off",
-                   on_click=_set_sample, args=("sample_image", False))
+    image_obs = []
+    with col_img:
+        uploaded = st.file_uploader("Microscopy / remote-sensing image",
+                                    type=["jpg", "jpeg", "png"], key="image_upload")
+        b_load, b_clear = st.columns(2)
+        b_load.button("Use sample image", key="sample_image_on",
+                      help="assets/samples/val_000.jpg (synthetic microscopy)",
+                      on_click=_set_sample, args=("sample_image", True))
+        b_clear.button("Clear sample", key="sample_image_off",
+                       on_click=_set_sample, args=("sample_image", False))
 
-    image_path = None
-    if uploaded:
-        suffix = Path(uploaded.name).suffix or ".jpg"
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as fh:
-            fh.write(uploaded.getbuffer())
-            image_path = Path(fh.name)
-    elif st.session_state.get("sample_image"):
-        image_path = SAMPLE_IMAGE
-        st.caption(f"Sample image: {SAMPLE_IMAGE.name} (synthetic microscopy)")
+        image_path = None
+        if uploaded:
+            suffix = Path(uploaded.name).suffix or ".jpg"
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as fh:
+                fh.write(uploaded.getbuffer())
+                image_path = Path(fh.name)
+        elif st.session_state.get("sample_image"):
+            image_path = SAMPLE_IMAGE
+            st.caption(f"Sample image: {SAMPLE_IMAGE.name} (synthetic microscopy)")
 
-    if image_path:
-        try:
-            obs = vision.analyze_image(image_path)
-            image_obs = [obs]
-            st.image(vision.annotate(image_path, obs), caption="Detected targets",
-                     use_container_width=True)
-            st.json({k: obs[k] for k in ("method", "count", "density_per_100k_px",
-                                         "coverage", "uncertainty", "summary")},
-                    expanded=False)
-        except Exception as exc:
-            st.warning(f"Image analysis failed: {type(exc).__name__}: {exc}")
-
-series_obs = []
-with col_csv:
-    uploaded_csv = st.file_uploader("Monitoring time series (CSV)", type=["csv"], key="csv_upload")
-    b_load, b_clear = st.columns(2)
-    b_load.button("Use sample series", key="sample_series_on",
-                  help="SCCOOS / CalHABMAP Scripps Pier weekly data, 2023–2024",
-                  on_click=_set_sample, args=("sample_series", True))
-    b_clear.button("Clear sample", key="sample_series_off",
-                   on_click=_set_sample, args=("sample_series", False))
-
-    series_path = None
-    if uploaded_csv:
-        upload_dir = ROOT / "data" / "real" / "uploads"
-        upload_dir.mkdir(parents=True, exist_ok=True)
-        series_path = upload_dir / f"{uuid.uuid4().hex}.csv"
-        series_path.write_bytes(uploaded_csv.getbuffer())
-    elif st.session_state.get("sample_series"):
-        series_path = SAMPLE_SERIES
-        st.caption(f"Sample series: {SAMPLE_SERIES.name}")
-
-    if series_path:
-        columns = _csv_columns(series_path)
-        if columns:
-            default_col = "Avg_Chloro" if "Avg_Chloro" in columns else columns[0]
-            value_col = st.selectbox("Value column", columns,
-                                     index=columns.index(default_col))
-            threshold = st.number_input("Threshold (optional, 0 = off)", value=0.0)
+        if image_path:
             try:
-                obs = analyze_series(series_path, value_column=value_col,
-                                     threshold=threshold or None)
-                series_obs = [obs]
-                st.json({k: obs[k] for k in ("value_column", "n", "start", "end",
-                                             "max", "trend", "changepoint", "summary")},
+                obs = vision.analyze_image(image_path)
+                image_obs = [obs]
+                st.image(vision.annotate(image_path, obs), caption="Detected targets",
+                         use_container_width=True)
+                st.json({k: obs[k] for k in ("method", "count", "density_per_100k_px",
+                                             "coverage", "uncertainty", "summary")},
                         expanded=False)
             except Exception as exc:
-                st.warning(f"Series analysis failed: {type(exc).__name__}: {exc}")
-        else:
-            st.warning("No numeric column found in the CSV")
+                st.warning(f"Image analysis failed: {type(exc).__name__}: {exc}")
+
+    series_obs = []
+    with col_csv:
+        uploaded_csv = st.file_uploader("Monitoring time series (CSV)", type=["csv"], key="csv_upload")
+        b_load, b_clear = st.columns(2)
+        b_load.button("Use sample series", key="sample_series_on",
+                      help="SCCOOS / CalHABMAP Scripps Pier weekly data, 2023–2024",
+                      on_click=_set_sample, args=("sample_series", True))
+        b_clear.button("Clear sample", key="sample_series_off",
+                       on_click=_set_sample, args=("sample_series", False))
+
+        series_path = None
+        if uploaded_csv:
+            upload_dir = ROOT / "data" / "real" / "uploads"
+            upload_dir.mkdir(parents=True, exist_ok=True)
+            series_path = upload_dir / f"{uuid.uuid4().hex}.csv"
+            series_path.write_bytes(uploaded_csv.getbuffer())
+        elif st.session_state.get("sample_series"):
+            series_path = SAMPLE_SERIES
+            st.caption(f"Sample series: {SAMPLE_SERIES.name}")
+
+        if series_path:
+            columns = _csv_columns(series_path)
+            if columns:
+                default_col = "Avg_Chloro" if "Avg_Chloro" in columns else columns[0]
+                value_col = st.selectbox("Value column", columns,
+                                         index=columns.index(default_col))
+                threshold = st.number_input("Threshold (optional, 0 = off)", value=0.0)
+                try:
+                    obs = analyze_series(series_path, value_column=value_col,
+                                         threshold=threshold or None)
+                    series_obs = [obs]
+                    st.json({k: obs[k] for k in ("value_column", "n", "start", "end",
+                                                 "max", "trend", "changepoint", "summary")},
+                            expanded=False)
+                except Exception as exc:
+                    st.warning(f"Series analysis failed: {type(exc).__name__}: {exc}")
+            else:
+                st.warning("No numeric column found in the CSV")
 
 # ---------------- Run ----------------
 
-if st.button("Run reasoning", type="primary"):
+if st.button("发送", type="primary", key="send"):
     if not question.strip():
         st.warning("Please enter a question")
     else:
         with st.status("Reasoning in progress…", expanded=True) as status:
             st.write("Selecting task scope and reasoning workflow…")
-            result = workflow.run(question, get_kb(), tag="ui", workflow=workflow_mode,
+            result = workflow.run(question, get_kb(), tag="ui", history_context=json.dumps(st.session_state.get("dialog", [])[-4:],ensure_ascii=False)[-2800:],
                                      image_observations=image_obs,
-                                     timeseries_observations=series_obs, task_scope=task_scope)
+                                     timeseries_observations=series_obs)
             status.update(label="Reasoning complete", state="complete", expanded=False)
 
         state = result["state"]
+        if state.get("report"):
+            st.session_state["dialog"] = (st.session_state.get("dialog",[]) + [
+                {"role":"user","content":question},{"role":"assistant","content":state["report"]}])[-12:]
         st.session_state["last_result"] = {
             "state": state,
             "trace_events": result["trace"].events,
@@ -232,72 +216,81 @@ if last_result := st.session_state.get("last_result"):
     state = last_result["state"]
     if state.get("error"):
         st.error(f"Run failed: {state['error']}")
-    st.markdown(state.get("report") or "(no report output)")
-    st.caption(f"Workflow: {state.get('workflow', 'unknown')} · Task scope: {state.get('task_scope', 'unknown')} · Audit status: {state.get('audit_status', 'unknown')}")
-    st.caption("Audit describes evidence review, not a calibrated probability. An unverified sighting cannot establish toxicity.")
-    if state.get("citation_check"):
-        with st.expander("Evidence provenance & claim review candidates", expanded=True):
-            st.json(state["citation_check"])
-            st.caption("ID provenance and lexical triage only; semantic entailment is not certified.")
-            if provider != "mock" and st.button("Review cited claims with model"):
-                facts = []
-                for note in state.get("agent_notes", {}).values():
-                    for fact in note.get("tool_facts", []) or []:
-                        if fact not in facts:
-                            facts.append(fact)
-                st.session_state["claim_review"] = review_claims(state.get("report", ""), state, facts)
-            if st.session_state.get("claim_review"):
-                st.json(st.session_state["claim_review"])
+    with st.chat_message("user"):
+        st.write(state["question"])
+    with st.chat_message("assistant"):
+        st.markdown(state.get("report") or "未收到回答，请检查模型连接。")
+        for doc in state.get("web_evidence", []):
+            st.link_button(doc["id"]+" · "+doc["title"][:80],doc["url"])
+        if any(e.get("action")=="lookup_error" for e in last_result["trace_events"]) and not state.get("web_evidence"):
+            st.caption("未检索到可核实的网络资料，本次回答不代表现场确认。")
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("KB evidence", f"{len(state.get('evidence', []))} docs")
-    m2.metric("Real cases", f"{len(state.get('cases', []))} events")
-    m3.metric("Rounds", state.get("round", 1))
-    m4.metric("tokens", last_result["total_tokens"])
+    with st.expander("来源、工具调用与推理记录", expanded=False):
+        st.caption(f"Workflow: {state.get('workflow', 'unknown')} · Task scope: {state.get('task_scope', 'unknown')} · Audit status: {state.get('audit_status', 'unknown')}")
+        st.caption("Audit describes evidence review, not a calibrated probability. An unverified sighting cannot establish toxicity.")
+        if state.get("citation_check"):
+            with st.expander("Evidence provenance & claim review candidates", expanded=True):
+                st.json(state["citation_check"])
+                st.caption("ID provenance and lexical triage only; semantic entailment is not certified.")
+                if provider != "mock" and st.button("Review cited claims with model"):
+                    facts = []
+                    for note in state.get("agent_notes", {}).values():
+                        for fact in note.get("tool_facts", []) or []:
+                            if fact not in facts:
+                                facts.append(fact)
+                    st.session_state["claim_review"] = review_claims(state.get("report", ""), state, facts)
+                if st.session_state.get("claim_review"):
+                    st.json(st.session_state["claim_review"])
 
-    notes = state.get("agent_notes") or {}
-    if notes:
-        st.subheader("Multi-agent trace")
-        labels = {"physical": "① 动力分析", "ecological": "② 生态识别",
-                  "causal": "③ 因果推理", "audit": "④ 证据审计"}
-        for role, note in notes.items():
-            with st.expander(f"{labels.get(role, role)} · self-rating (uncalibrated)={note.get('confidence', '—')}",
-                             expanded=(role in ("causal", "audit"))):
-                if role == "audit":
-                    st.json(note, expanded=False)
-                else:
-                    st.write(note.get("summary", ""))
-                    if note.get("citations"):
-                        st.caption("citations: " + ", ".join(note["citations"]))
-                    if note.get("case_ids"):
-                        st.caption("cases: " + ", ".join(note["case_ids"]))
-                    if note.get("edges"):
-                        st.json(note["edges"], expanded=False)
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("KB evidence", f"{len(state.get('evidence', []))} docs")
+        m2.metric("Real cases", f"{len(state.get('cases', []))} events")
+        m3.metric("Rounds", state.get("round", 1))
+        m4.metric("tokens", last_result["total_tokens"])
 
-    st.subheader("Report figure (SVG)")
-    st.caption("Generated on demand as SVG markup and rendered after sanitization.")
-    if st.button("Generate report figure", key="generate_report_svg"):
-        st.session_state["svg_generation_error"] = ""
-        with st.spinner("Generating SVG figure…"):
-            try:
-                st.session_state["generated_svg"] = generate_report_svg(
-                    st.session_state["svg_question"], st.session_state["svg_report"])
-            except SVGGenerationError as exc:
-                st.session_state["svg_generation_error"] = str(exc)
-    if st.session_state.get("svg_generation_error"):
-        st.error(st.session_state["svg_generation_error"])
-    if st.session_state.get("generated_svg"):
-        st.html(st.session_state["generated_svg"])
-        st.download_button("Download SVG figure", data=st.session_state["generated_svg"],
-                           file_name="redtide-report.svg", mime="image/svg+xml")
+        notes = state.get("agent_notes") or {}
+        if notes:
+            st.subheader("Multi-agent trace")
+            labels = {"physical": "① 动力分析", "ecological": "② 生态识别",
+                      "causal": "③ 因果推理", "audit": "④ 证据审计"}
+            for role, note in notes.items():
+                with st.expander(f"{labels.get(role, role)} · self-rating (uncalibrated)={note.get('confidence', '—')}",
+                                 expanded=(role in ("causal", "audit"))):
+                    if role == "audit":
+                        st.json(note, expanded=False)
+                    else:
+                        st.write(note.get("summary", ""))
+                        if note.get("citations"):
+                            st.caption("citations: " + ", ".join(note["citations"]))
+                        if note.get("case_ids"):
+                            st.caption("cases: " + ", ".join(note["case_ids"]))
+                        if note.get("edges"):
+                            st.json(note["edges"], expanded=False)
 
-    with st.expander("🔍 Trajectory (what each agent did, step by step)"):
-        for e in last_result["trace_events"]:
-            icon = {"llm_response": "🧠", "tool_call": "🔧",
-                    "tool_result": "📄", "output": "✅", "plan": "🧭"}.get(e["action"], "•")
-            brief = {k: v for k, v in e.items() if k not in ("t", "run_id") and v != ""}
-            st.markdown(f"`{icon} {e['agent']} · {e['action']}`  \n"
-                        f"```\n{str(brief)[:400]}\n```")
-    st.download_button("Download trajectory JSONL",
-                       data="\n".join(json.dumps(e, ensure_ascii=False) for e in last_result["trace_events"]),
-                       file_name=f"{last_result['trace_id']}.jsonl", mime="application/jsonl")
+        st.subheader("Report figure (SVG)")
+        st.caption("Generated on demand as SVG markup and rendered after sanitization.")
+        if st.button("Generate report figure", key="generate_report_svg"):
+            st.session_state["svg_generation_error"] = ""
+            with st.spinner("Generating SVG figure…"):
+                try:
+                    st.session_state["generated_svg"] = generate_report_svg(
+                        st.session_state["svg_question"], st.session_state["svg_report"])
+                except SVGGenerationError as exc:
+                    st.session_state["svg_generation_error"] = str(exc)
+        if st.session_state.get("svg_generation_error"):
+            st.error(st.session_state["svg_generation_error"])
+        if st.session_state.get("generated_svg"):
+            st.html(st.session_state["generated_svg"])
+            st.download_button("Download SVG figure", data=st.session_state["generated_svg"],
+                               file_name="redtide-report.svg", mime="image/svg+xml")
+
+        with st.expander("🔍 Trajectory (what each agent did, step by step)"):
+            for e in last_result["trace_events"]:
+                icon = {"llm_response": "🧠", "tool_call": "🔧",
+                        "tool_result": "📄", "output": "✅", "plan": "🧭"}.get(e["action"], "•")
+                brief = {k: v for k, v in e.items() if k not in ("t", "run_id") and v != ""}
+                st.markdown(f"`{icon} {e['agent']} · {e['action']}`  \n"
+                            f"```\n{str(brief)[:400]}\n```")
+        st.download_button("Download trajectory JSONL",
+                           data="\n".join(json.dumps(e, ensure_ascii=False) for e in last_result["trace_events"]),
+                           file_name=f"{last_result['trace_id']}.jsonl", mime="application/jsonl")
