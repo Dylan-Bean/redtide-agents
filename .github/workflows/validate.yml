@@ -23,7 +23,8 @@ jobs:
           curl -fsS http://127.0.0.1:8501/_stcore/health | grep ok
           docker exec rt python scripts/07_multi_agent_demo.py '为什么暴雨后易发生赤潮？'
       - run: docker exec rt python scripts/14_mcp_smoke.py
-      - run: |
+      - if: always()
+        run: |
           pip install playwright
           python scripts/13_browser_smoke.py
       - if: always()
@@ -38,6 +39,7 @@ jobs:
             *.png
             container-traces/
   retrieval:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[retrieval]')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

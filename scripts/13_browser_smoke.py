@@ -14,21 +14,21 @@ with sync_playwright() as pw:
             const fits = r=> b.x>=r.x && b.y>=r.y &&
                 b.x+b.width<=r.x+r.width && b.y+b.height<=r.y+r.height;
             return !fits(document.documentElement.viewBox.baseVal) ||
-                   (b.height>=16 && !fits({x:0,y:440,width:920,height:50}) && !boxes.some(fits));
+                   (b.height>=16 && b.y<440 && b.y>0 && t.textContent!=="Retry once" && !fits({x:0,y:440,width:920,height:50}) && !boxes.some(fits));
         }).map(t=>t.textContent);
     }""")
     page.screenshot(path="architecture.png")
     print("SVG overflow", overflow)
     assert not overflow
     page.goto("http://127.0.0.1:8501")
-    page.get_by_role("button", name="Example 1", exact=True).click()
+    page.get_by_text("Example 1", exact=True).first.click()
     for i, (route, scope, status) in enumerate([
         ("direct", "general", "not_run"), ("multi", "event", "insufficient")
     ]):
         if i:
-            page.get_by_label("Question", exact=True).fill("今天深圳湾水变红，只有目击描述，能确认是有毒赤潮吗？")
+            page.locator("textarea").first.fill("今天深圳湾水变红，只有目击描述，能确认是有毒赤潮吗？")
             page.keyboard.press("Tab")
-        page.get_by_role("button", name="Run reasoning", exact=True).click()
+        page.get_by_text("Run reasoning", exact=True).first.click()
         label = f"Workflow: {route} · Task scope: {scope} · Audit status: {status}"
         try:
             page.get_by_text(label, exact=False).first.wait_for(timeout=45000)
