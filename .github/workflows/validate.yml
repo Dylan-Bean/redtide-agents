@@ -1,0 +1,61 @@
+name: Validate PR 6
+on:
+  push:
+    branches: [fix/domain-reasoning]
+    paths: ['.github/workflows/validate.yml', 'eval/english.jsonl']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          docker build -t redtide-test .
+          docker run -d --name rt -p 127.0.0.1:8501:8501 redtide-test
+          curl --retry 12 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:8501/_stcore/health | grep ok
+          docker exec rt python scripts/07_multi_agent_demo.py '为什么暴雨后易发生赤潮？'
+  retrieval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LLM_PROVIDER: mock
+      OMP_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 48835395530
+          artifact-ids: 16551696790
+          merge-multiple: true
+          path: candidate
+      - run: |
+          mkdir results
+          python -m pip install numpy python-dotenv
+          python -c "import json; a=[json.loads(l) for l in open('candidate/expanded.jsonl')]; assert len(set(x['id'] for x in a))==len(a)==400"
+          sha256sum knowledge/corpus.jsonl candidate/expanded.jsonl
+          echo >> eval/retrieval_queries.jsonl
+          cat eval/english.jsonl >> eval/retrieval_queries.jsonl
+          for file in knowledge/corpus candidate/expanded; do
+            KB_CORPUS=$file.jsonl python eval/retrieval_eval.py --modes bm25
+            cp eval/output/retrieval/retrieval_summary.json results/$(basename $file)-bm25.json
+          done
+      - run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install sentence-transformers
+          for file in knowledge/corpus candidate/expanded; do
+            KB_CORPUS=$file.jsonl python eval/retrieval_eval.py --modes vector,hybrid
+            cp eval/output/retrieval/retrieval_summary.json results/$(basename $file)-dense.json
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: matched-retrieval
+          path: results/
