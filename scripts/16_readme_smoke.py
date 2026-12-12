@@ -36,13 +36,23 @@ with sync_playwright() as pw:
     for width in [1440,390]:
         page=browser.new_page(viewport={"width":width,"height":1000},device_scale_factor=2)
         try:
-            response=page.goto(url,wait_until="domcontentloaded",timeout=50000)
+            response=page.goto(url,wait_until="load",timeout=50000)
             print("README",response.status,page.url,page.title(),flush=True)
             assert response.ok
             image=page.locator('article img[src*="architecture.svg"]').first
-            image.wait_for(state="attached",timeout=30000)
-            image.scroll_into_view_if_needed()
-            image.evaluate("async i=>{await i.decode()}")
+            # GitHub hydrates the article after first paint. Always look up the
+            # current node again, including after scrolling triggers lazy loading.
+            page.wait_for_function("""() => {
+                const i=document.querySelector('article img[src*="architecture.svg"]');
+                if(!i) return false;
+                i.scrollIntoView({block:'center'});
+                const r=i.getBoundingClientRect();
+                if (!i.complete || !i.naturalWidth || !r.width) return false;
+                if(window.lastDiagram!==i || window.lastWidth!==r.width){
+                    window.lastDiagram=i;window.lastWidth=r.width;window.stableFrom=performance.now();
+                }
+                return performance.now()-window.stableFrom > 1200;
+            }""",timeout=35000)
             dims=image.evaluate("""i=>{
                 const r=i.getBoundingClientRect(),a=i.closest('article').getBoundingClientRect();
                 return [r.width,r.height,r.left,r.right,innerWidth,i.currentSrc,a.left,a.right]
@@ -53,6 +63,7 @@ with sync_playwright() as pw:
             assert abs(w*result["h"]/result["w"]-h)<2 and result["smallest"]*w/result["w"]>=11
             # Confirm the displayed diagram is from this checkout, not a stale cached image.
             raw=page.request.get(src)
+            print("Diagram response",raw.status,raw.url,flush=True)
             assert raw.ok and hashlib.sha256(raw.body()).digest()==hashlib.sha256(SVG.read_bytes()).digest()
             image.screenshot(path=f"diagram-{width}.png")
         finally:
