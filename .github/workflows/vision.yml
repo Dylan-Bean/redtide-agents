@@ -1,0 +1,42 @@
+name: Real microscopy
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths:
+      - .github/workflows/vision.yml
+      - scripts/vision_real.py
+permissions:
+  contents: read
+jobs:
+  real-detection:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "100"
+      OMP_NUM_THREADS: "2"
+      YOLO_OFFLINE: "true"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          pip install huggingface_hub pyarrow pillow python-dotenv
+          python scripts/vision_real.py prepare
+      - run: |
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install ultralytics==8.4.232
+          python scripts/vision_real.py train
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-microscopy-pilot
+          path: |
+            runs/real_microscopy/artifact/
+            runs/real_microscopy/transfer/results.csv
+          if-no-files-found: warn
