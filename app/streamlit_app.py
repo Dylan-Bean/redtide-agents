@@ -234,6 +234,7 @@ if last_result := st.session_state.get("last_result"):
         st.error(f"Run failed: {state['error']}")
     st.markdown(state.get("report") or "(no report output)")
     st.caption(f"Workflow: {state.get('workflow', 'unknown')} · Task scope: {state.get('task_scope', 'unknown')} · Audit status: {state.get('audit_status', 'unknown')}")
+    st.caption("Audit describes evidence review, not a calibrated probability. An unverified sighting cannot establish toxicity.")
     if state.get("citation_check"):
         with st.expander("Evidence provenance & claim review candidates", expanded=True):
             st.json(state["citation_check"])
@@ -260,7 +261,7 @@ if last_result := st.session_state.get("last_result"):
         labels = {"physical": "① 动力分析", "ecological": "② 生态识别",
                   "causal": "③ 因果推理", "audit": "④ 证据审计"}
         for role, note in notes.items():
-            with st.expander(f"{labels.get(role, role)} · confidence={note.get('confidence', '—')}",
+            with st.expander(f"{labels.get(role, role)} · self-rating (uncalibrated)={note.get('confidence', '—')}",
                              expanded=(role in ("causal", "audit"))):
                 if role == "audit":
                     st.json(note, expanded=False)

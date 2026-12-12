@@ -413,11 +413,20 @@ def build_graph(kb, trace, cases: CaseBase | None = None, *, audit_enabled=True)
             ready = False
             data["missing_evidence"].append("存在专家执行或解析失败，需复核")
             send_to = failed_roles[0]
+        # Background KB hits and similarity-matched historical cases cannot
+        # substantiate a new incident. A text claim alone is not a linked record.
+        if scope in ("event", "observation", "forecast") and not (image or series):
+            ready = False
+            data["missing_evidence"].append(
+                "缺少与本次任务关联的可核验图像或时间序列。现场描述仅作线索，"
+                "文献和相似案例仅支持假设。请补充采样时间、地点、物种鉴定或监测记录。")
+        data["ready"] = ready
         retry = (not ready and not failed and ORCHESTRATOR.critic_allow_return
                  and state.get("round", 1) < 2 and bool(send_to))
         status = "error" if failed else "passed" if ready else "retry" if retry else "insufficient"
         if not retry:
             send_to = ""
+        data["send_to"] = send_to
         trace.log("audit", "output", ready=ready, status=status, send_to=send_to,
                   missing=data.get("missing_evidence", []))
         return {"critiques": data, "ready": ready, "audit_status": status,
@@ -484,6 +493,9 @@ def build_graph(kb, trace, cases: CaseBase | None = None, *, audit_enabled=True)
             content = "⚠ 暂定报告：审计未通过/未启用，或引用来源核验未通过。不可视作已验证结论。\n\n" + content
         trace.log("report", "citation_check", **checks)
         trace.log("report", "output", length=len(content))
+        if state.get("missing_evidence"):
+            content += "\n\n**证据缺口**\n" + "\n".join(
+                "- " + str(gap) for gap in state["missing_evidence"])
         return {"report": content, "audit_status": audit_status, "citation_check": checks}
 
     def _route(state: MAState):

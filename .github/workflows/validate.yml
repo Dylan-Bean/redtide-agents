@@ -16,8 +16,27 @@ jobs:
       - run: |
           docker build -t redtide-test .
           docker run -d --name rt -p 127.0.0.1:8501:8501 redtide-test
-          curl --retry 12 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:8501/_stcore/health | grep ok
+          for i in {1..30}; do
+            if curl -fsS http://127.0.0.1:8501/_stcore/health | grep -q ok; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8501/_stcore/health | grep ok
           docker exec rt python scripts/07_multi_agent_demo.py '为什么暴雨后易发生赤潮？'
+      - run: docker exec rt python scripts/14_mcp_smoke.py
+      - run: |
+          pip install playwright
+          python scripts/13_browser_smoke.py
+      - if: always()
+        run: |
+          docker logs rt
+          docker cp rt:/app/traces ./container-traces
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-and-traces
+          path: |
+            *.png
+            container-traces/
   retrieval:
     runs-on: ubuntu-latest
     timeout-minutes: 20

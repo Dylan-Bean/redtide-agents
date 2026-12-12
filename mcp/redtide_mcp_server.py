@@ -86,8 +86,11 @@ def reason_about_hab(question: str, scope: str = "auto", workflow: str = "auto")
     """Run task-aware domain reasoning; select workflow=multi for the full graph.
     No live observations are implied. Uses the configured LLM provider."""
     from redtide.workflow import run
-    state = run(question, kb, task_scope=scope, workflow=workflow)["state"]
-    return json.dumps({"report": state.get("report"), "audit_status": state.get("audit_status"),
+    result = run(question, kb, task_scope=scope, workflow=workflow)
+    state = result["state"]
+    return json.dumps({"trace_id": result["trace"].run_id, "error": state.get("error"),
+                       "missing_evidence": state.get("missing_evidence", []),
+                       "report": state.get("report"), "audit_status": state.get("audit_status"),
                        "workflow": state.get("workflow"), "task_scope": state.get("task_scope"), "citation_check": state.get("citation_check")}, ensure_ascii=False)
 
 

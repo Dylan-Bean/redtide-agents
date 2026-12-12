@@ -8,13 +8,13 @@ def infer_scope(question, images=(), series=(), requested="auto"):
         if requested not in SCOPES:
             raise ValueError("invalid task scope")
         return requested
-    if re.search(r"预测|预报|未来.{0,8}(天|周)|forecast|predict", question, re.I):
+    if re.search(r"预测|预报|未来.{0,8}(天|周)|forecast|predict|tomorrow|明天", question, re.I):
         return "forecast"
     if images or series:
         return "observation"
-    if re.search(r"20\d{2}|本次|此次|当地|现场|具体事件|this event|this site|今日|昨天|今天", question, re.I):
+    if re.search(r"20\d{2}|本次|此次|当地|现场|具体事件|this event|this site|today|yesterday|last night|this morning|昨晚|这次|今日|昨天|今天", question, re.I):
         return "event"
-    if re.search(r"为什么|机制|原理|如何形成|一般|通常|what causes|mechanism|why", question, re.I):
+    if re.search(r"为什么|机制|原理|如何形成|一般|通常|what causes|mechanism|why|how (?:can|do|does)|what is", question, re.I):
         return "general"
     return "event"
 
