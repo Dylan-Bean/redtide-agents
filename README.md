@@ -31,9 +31,13 @@ python eval/retrieval_eval.py --modes bm25 --resume
 
 ## Architecture
 
-![Architecture overview](docs/architecture.svg)
+<p align="center">
+  <img src="docs/architecture.svg" width="600" alt="RedTide architecture: the router sends general questions to Direct, and event, observation and forecast tasks to the supervised graph.">
+</p>
 
-General text-only questions can use a direct evidence-assisted LLM path (auto workflow); event, observation and forecast tasks use the full graph. The diagram presents logical execution order; the supervisor schedules the expert nodes, merges their state, and may request one additional evidence round. Tools and trace logging are cross-cutting services.
+[Open the full-size diagram](docs/architecture.svg)
+
+General text-only questions can use a direct evidence-assisted LLM path (auto workflow); event, observation and forecast tasks use the full graph. The diagram shows logical order. Each expert and the audit node return control to the Supervisor. It merges results, schedules the next step and permits at most one targeted retry. An insufficient audit produces a provisional report with evidence gaps. Tools and trace logging are cross-cutting services.
 
 The supervisor uses deterministic routing for a given graph state; LLM audit decisions can vary between runs. The trajectory records the actual route. The first evidence round runs
 `physical` and `ecological` **concurrently** as separate LangGraph tasks

@@ -1,13 +1,26 @@
 name: Validate PR 6
 on:
   push:
-    branches: [fix/domain-reasoning]
-    paths: ['.github/workflows/validate.yml', 'eval/english.jsonl', 'app/streamlit_app.py', 'scripts/13_browser_smoke.py', 'docs/architecture.svg']
+    branches: [fix/domain-reasoning, main]
+    paths: ['.github/workflows/validate.yml', 'eval/english.jsonl', 'app/streamlit_app.py', 'scripts/13_browser_smoke.py', 'docs/architecture.svg', 'scripts/16_readme_smoke.py', 'README.md']
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
+  readme:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install playwright
+      - run: python scripts/16_readme_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: github-readme
+          path: '*.png'
+          if-no-files-found: warn
   container:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -39,6 +52,7 @@ jobs:
           name: browser-and-traces
           path: |
             *.png
+            *.jsonl
             container-traces/
   retrieval:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[retrieval]')
