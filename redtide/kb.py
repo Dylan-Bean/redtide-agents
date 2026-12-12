@@ -4,7 +4,7 @@ The corpus ships as 40 built-in Chinese teaching entries on red tide
 (knowledge/corpus.jsonl, compiled from public domain knowledge — replace the
 file with your own corpus in any language and the index rebuilds itself).
 
-Index invalidation: meta.json records the embedding provider plus a content
+Index invalidation: a content-addressed index binds the embedding model, aliases and a content
 hash of the corpus; if either changes the index rebuilds automatically —
 this avoids the classic accident of querying new vectors against an old index.
 
@@ -14,6 +14,10 @@ Retrieval modes (config.RETRIEVAL.mode):
   bm25    lexical only
 """
 import hashlib
+import os
+from pathlib import Path
+import tempfile
+from .lexicon import document_aliases, expand, concepts, LEXICON
 import json
 
 import numpy as np
@@ -27,12 +31,6 @@ from .config import KB_CORPUS, KB_DIR, RETRIEVAL
 from .embeddings import Embedder
 from .retrieval import BM25, rrf_fuse
 
-INDEX_FILE = KB_DIR / "index.npz"
-META_FILE = KB_DIR / "meta.json"
-
-
-def _corpus_hash(path) -> str:
-    return hashlib.sha1(path.read_bytes()).hexdigest()[:12]
 
 
 def load_corpus(path=KB_CORPUS) -> list[dict]:
@@ -45,16 +43,24 @@ def load_corpus(path=KB_CORPUS) -> list[dict]:
 
 
 class KnowledgeBase:
-    def __init__(self, provider: str = "local"):
+    def __init__(self, provider: str = "local", *, corpus=None, enrich=True):
         self.provider = provider
         self.embedder = Embedder(provider)
-        self.entries = load_corpus()
+        self.corpus = Path(corpus or KB_CORPUS)
+        self.entries = load_corpus(self.corpus)
+        self.enrich = enrich
+        key = self.corpus.read_bytes() + self.embedder.identity.encode() + (LEXICON.encode() if enrich else b"")
+        self.key = hashlib.sha256(key).hexdigest()
+        self.index_file = KB_DIR / (self.key + ".npz")
+        self._topics = [{g[0] for g in concepts(e["title"] + " " + " ".join(e["keywords"]))}
+                        for e in self.entries] if enrich else []
         self._index = None  # faiss.IndexFlatIP, built lazily
         self._bm25 = None
 
     def _entry_text(self, entry: dict) -> str:
+        aliases = document_aliases(entry) if self.enrich else ""
         return (f"{entry['title']}。{entry['abstract']} "
-                f"关键词：{'、'.join(entry['keywords'])}")
+                f"关键词：{'、'.join(entry['keywords'])}" + (" " + aliases if aliases else ""))
 
     def _ensure_bm25(self) -> BM25:
         if self._bm25 is None:
@@ -71,33 +77,26 @@ class KnowledgeBase:
         self._ensure_dense()
 
     def _ensure_dense(self):
-        meta = self._meta_ok()
-        if meta and INDEX_FILE.exists():
-            data = np.load(INDEX_FILE)
-            self._matrix = data["vecs"]
-        else:
-            self.build()
-
-    def _meta_ok(self) -> dict | None:
-        if not META_FILE.exists():
-            return None
-        meta = json.loads(META_FILE.read_text(encoding="utf-8"))
-        if (meta.get("provider") == self.provider
-                and meta.get("corpus_hash") == _corpus_hash(KB_CORPUS)):
-            return meta
-        return None
+        if self.index_file.exists():
+            try:
+                with np.load(self.index_file, allow_pickle=False) as data:
+                    matrix = data["vecs"]
+                    if (str(data["key"]) == self.key and matrix.ndim == 2
+                            and len(matrix) == len(self.entries) and np.isfinite(matrix).all()):
+                        self._matrix = matrix
+                        return
+            except (OSError, KeyError, ValueError):
+                pass
+        self.build()
 
     def build(self):
         KB_DIR.mkdir(parents=True, exist_ok=True)
         texts = [self._entry_text(e) for e in self.entries]
         vecs = self.embedder.embed_documents(texts)
-        np.savez(INDEX_FILE, vecs=vecs)
-        META_FILE.write_text(json.dumps({
-            "provider": self.provider,
-            "dim": int(vecs.shape[1]),
-            "n": int(vecs.shape[0]),
-            "corpus_hash": _corpus_hash(KB_CORPUS),
-        }, ensure_ascii=False), encoding="utf-8")
+        with tempfile.NamedTemporaryFile(dir=KB_DIR, delete=False) as f:
+            np.savez(f, vecs=vecs, key=self.key)
+        os.replace(f.name, self.index_file)
+        self._index = None
         self._matrix = vecs
 
     @property
@@ -136,6 +135,9 @@ class KnowledgeBase:
             raise ValueError(f"unknown retrieval mode: {mode}")
         if not self.entries or top_k <= 0:
             return []
+        original = query
+        if self.enrich:
+            query = expand(query)
         vec_ids, vec_scores = ([], []) if mode == "bm25" else self._vector_ranking(query, n)
         vec_score = {i: s for i, s in zip(vec_ids, vec_scores)}
 
@@ -150,6 +152,11 @@ class KnowledgeBase:
                 detail = {i: {"bm25_score": round(bm_scores[i], 4)} for i in order}
             else:  # hybrid
                 fused = rrf_fuse([vec_ids, bm_ids])
+                # Rerank using matched topic coverage of titles and keywords.
+                topics = {g[0] for g in concepts(original)} - {"赤潮", "营养盐"} if self.enrich else set()
+                if topics:
+                    for i in fused:
+                        fused[i] += 0.009 * len(topics & self._topics[i]) / len(topics)
                 order = sorted(fused, key=lambda i: -fused[i])[:top_k]
                 detail = {i: {"fused_score": round(fused[i], 5),
                               "vector_score": round(vec_score.get(i, 0.0), 4),
@@ -169,4 +176,4 @@ class KnowledgeBase:
         for e in self.entries:
             by_cat[e["category"]] = by_cat.get(e["category"], 0) + 1
         return {"entries": len(self.entries), "categories": by_cat,
-                "embedding": self.provider, "retrieval_mode": RETRIEVAL.mode}
+                "embedding": self.provider, "embedding_model": self.embedder.model_id, "enriched": self.enrich, "retrieval_mode": RETRIEVAL.mode}

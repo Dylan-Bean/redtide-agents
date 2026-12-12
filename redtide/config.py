@@ -69,6 +69,7 @@ LLM = LLMConfig()
 RETRIEVAL = RetrievalConfig()
 ORCHESTRATOR = OrchestratorConfig()
 
-KB_CORPUS = Path(os.getenv("KB_CORPUS", str(ROOT / "knowledge" / "corpus.jsonl"))).resolve()
+EXPANDED = ROOT / "knowledge" / "expanded.jsonl"
+KB_CORPUS = Path(os.getenv("KB_CORPUS", str(EXPANDED if EXPANDED.exists() else ROOT / "knowledge" / "corpus.jsonl"))).resolve()
 KB_DIR = ROOT / "knowledge" / "index"
 TRACE_DIR = ROOT / "traces"
